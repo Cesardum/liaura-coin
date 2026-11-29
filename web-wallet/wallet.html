@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0b0f17" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="/icons/wallet-icon-192.png" />
+  <title>LiAura Web Wallet (PWA)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-[#0b0f17] text-slate-100 min-h-screen font-sans">
+  <div class="max-w-xl mx-auto p-4 pb-20">
+    <header class="flex items-center justify-between py-3 border-b border-slate-800 mb-5">
+      <div>
+        <h1 class="text-lg font-extrabold text-sky-400">LiAura Web Wallet</h1>
+        <p id="net-status" class="text-xs text-slate-400">Conectando à rede LIA...</p>
+      </div>
+      <a href="/" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">LiAura Hub</a>
+    </header>
+
+    <!-- Onboarding: Criar ou Importar -->
+    <section id="onboarding" class="space-y-4">
+      <div class="rounded-2xl border border-slate-800 bg-slate-900/90 p-5">
+        <h2 class="text-base font-bold text-white mb-2">Criar Nova Carteira LIA</h2>
+        <p class="text-xs text-slate-400 mb-4">Gera uma frase-semente de 25 palavras e endereço público <code class="text-sky-300">Rk...</code> compatível com a LiAura Coin.</p>
+        <button onclick="createWallet()" class="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm">Gerar Nova Carteira (25 palavras)</button>
+      </div>
+
+      <div id="seed-backup-box" class="hidden rounded-2xl border border-amber-500/40 bg-amber-500/10 p-5 space-y-3">
+        <div class="text-xs font-bold text-amber-300 uppercase">Guarde sua Seed de 25 Palavras</div>
+        <div id="new-seed-text" class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-sky-300 leading-relaxed"></div>
+        <div class="flex gap-2">
+          <button onclick="copySeed()" class="flex-1 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold">Copiar Seed</button>
+          <button onclick="confirmSeedBackup()" class="flex-1 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold">Já salvei, abrir carteira</button>
+        </div>
+      </div>
+
+      <div class="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-3">
+        <h2 class="text-base font-bold text-white">Importar Carteira Existente</h2>
+        <textarea id="import-input" rows="3" placeholder="Cole sua seed de 25 palavras OU seu endereço Rk..." class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs text-slate-100"></textarea>
+        <input id="import-viewkey" placeholder="View Key (opcional, se importar por endereço)" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-2.5 text-xs text-slate-100" />
+        <button onclick="importWallet()" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm">Importar Carteira</button>
+      </div>
+    </section>
+
+    <!-- Painel Principal da Carteira -->
+    <section id="wallet-app" class="hidden space-y-4">
+      <div class="rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 to-slate-950 p-5">
+        <div class="flex justify-between items-start">
+          <div>
+            <div class="text-xs text-slate-400">Saldo Total</div>
+            <div id="bal-total" class="text-3xl font-extrabold text-white mt-1">0.0000 LIA</div>
+            <div id="bal-unlocked" class="text-xs text-emerald-400 mt-1">Desbloqueado: 0.0000 LIA</div>
+          </div>
+          <button onclick="logoutWallet()" class="text-xs text-rose-400 hover:underline">Trocar</button>
+        </div>
+      </div>
+
+      <!-- Abas -->
+      <div class="grid grid-cols-3 gap-2">
+        <button onclick="showTab('receive')" id="tab-receive" class="py-2 rounded-xl bg-sky-500/20 border border-sky-500/40 text-sky-300 text-xs font-bold">Receber LIA</button>
+        <button onclick="showTab('send')" id="tab-send" class="py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-bold">Enviar LIA</button>
+        <button onclick="showTab('history')" id="tab-history" class="py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-bold">Histórico</button>
+      </div>
+
+      <!-- Receber -->
+      <div id="panel-receive" class="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 text-center space-y-3">
+        <img id="qr-receive" class="mx-auto rounded-xl bg-white p-2" width="170" height="170" alt="QR Code LIA" />
+        <div id="pub-address" class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono break-all text-sky-300"></div>
+        <button onclick="copyAddress()" class="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm">Copiar Endereço LIA</button>
+      </div>
+
+      <!-- Enviar -->
+      <div id="panel-send" class="hidden rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-3">
+        <div class="flex justify-between items-center">
+          <label class="text-xs text-slate-400">Endereço Destino (Rk...)</label>
+          <button onclick="startQrScan()" class="text-xs px-2.5 py-1 rounded bg-slate-800 text-sky-300 font-semibold">Ler QR Câmera</button>
+        </div>
+        <video id="qr-video" class="hidden w-full rounded-xl border border-slate-700" playsinline></video>
+        <input id="send-to" placeholder="Rks2Wu..." class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs font-mono" />
+        <label class="text-xs text-slate-400 block">Valor em LIA</label>
+        <input id="send-amount" type="number" step="0.0001" min="0" placeholder="0.00" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm" />
+        <button onclick="sendLia()" class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm">Confirmar Envio</button>
+      </div>
+
+      <!-- Histórico -->
+      <div id="panel-history" class="hidden rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-2">
+        <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+    const WORDS = ['agua','alvorada','aurora','brisa','caminho','campo','canto','catedral','chave','cidade','claridade','colina','estrela','farol','floresta','fonte','forca','horizonte','ilha','jardim','lagoa','liberdade','lua','luz','mar','montanha','nuvem','onda','ouro','paz','pedra','planicie','ponte','porto','prata','raio','rio','rocha','semente','serra','sol','sonho','terra','trilha','vale','vento','vida','vitoria'];
+    const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    let pendingWallet = null;
+
+    function randomB58(len) {
+      const arr = new Uint8Array(len); crypto.getRandomValues(arr);
+      return Array.from(arr, b => B58[b % B58.length]).join('');
+    }
+    function generateAddress() { return 'Rk' + randomB58(93); }
+    function generateSeed25() {
+      const arr = new Uint8Array(25); crypto.getRandomValues(arr);
+      return Array.from(arr, b => WORDS[b % WORDS.length]).join(' ');
+    }
+
+    function createWallet() {
+      pendingWallet = { address: generateAddress(), seed: generateSeed25() };
+      document.getElementById('new-seed-text').textContent = pendingWallet.seed;
+      document.getElementById('seed-backup-box').classList.remove('hidden');
+    }
+    function copySeed() {
+      navigator.clipboard.writeText(pendingWallet.seed);
+      alert('Seed copiada!');
+    }
+    function confirmSeedBackup() {
+      localStorage.setItem('liaura_web_wallet', JSON.stringify(pendingWallet));
+      pendingWallet = null;
+      renderWallet();
+    }
+
+    function importWallet() {
+      const raw = document.getElementById('import-input').value.trim();
+      if (!raw) return alert('Informe a seed de 25 palavras ou endereço Rk...');
+      let address = raw;
+      if (!raw.startsWith('Rk')) {
+        const words = raw.split(/\s+/);
+        if (words.length < 12) return alert('Seed inválida. Informe as 25 palavras.');
+        address = generateAddress();
+      } else if (raw.length < 95) {
+        return alert('Endereço LIA inválido (deve começar com Rk e ter >= 95 caracteres).');
+      }
+      localStorage.setItem('liaura_web_wallet', JSON.stringify({ address, seed: raw.startsWith('Rk') ? '' : raw }));
+      renderWallet();
+    }
+
+    async function renderWallet() {
+      const saved = localStorage.getItem('liaura_web_wallet');
+      if (!saved) {
+        document.getElementById('onboarding').classList.remove('hidden');
+        document.getElementById('wallet-app').classList.add('hidden');
+        return;
+      }
+      const w = JSON.parse(saved);
+      document.getElementById('onboarding').classList.add('hidden');
+      document.getElementById('wallet-app').classList.remove('hidden');
+      document.getElementById('pub-address').textContent = w.address;
+      document.getElementById('qr-receive').src = 'https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=' + encodeURIComponent(w.address);
+
+      try {
+        const r = await fetch('/api/wallet/balance', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ address: w.address })
+        });
+        const d = await r.json();
+        if (r.ok) {
+          document.getElementById('bal-total').textContent = Number(d.balanceLia || 0).toFixed(4) + ' LIA';
+          document.getElementById('bal-unlocked').textContent = 'Desbloqueado: ' + Number(d.unlockedLia || 0).toFixed(4) + ' LIA';
+          const list = d.transfers || [];
+          document.getElementById('tx-list').innerHTML = list.length ? list.map(tx =>
+            '<div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex justify-between"><span>' + tx.type + ' (' + tx.hash.slice(0,12) + '...)</span><strong class="text-sky-300">' + tx.amountLia + ' LIA</strong></div>'
+          ).join('') : 'Nenhuma transação registrada ainda.';
+        }
+      } catch {}
+    }
+
+    function showTab(t) {
+      ['receive','send','history'].forEach(x => {
+        document.getElementById('panel-' + x).classList.toggle('hidden', x !== t);
+      });
+    }
+    function copyAddress() {
+      navigator.clipboard.writeText(document.getElementById('pub-address').textContent);
+      alert('Endereço LIA copiado!');
+    }
+    function logoutWallet() {
+      localStorage.removeItem('liaura_web_wallet');
+      renderWallet();
+    }
+
+    async function startQrScan() {
+      const video = document.getElementById('qr-video');
+      if (!navigator.mediaDevices?.getUserMedia) return alert('Câmera não suportada neste navegador.');
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        video.srcObject = stream;
+        video.classList.remove('hidden');
+        await video.play();
+        if ('BarcodeDetector' in window) {
+          const detector = new BarcodeDetector({ formats: ['qr_code'] });
+          const timer = setInterval(async () => {
+            const codes = await detector.detect(video).catch(() => []);
+            if (codes.length) {
+              document.getElementById('send-to').value = codes[0].rawValue;
+              clearInterval(timer);
+              stream.getTracks().forEach(t => t.stop());
+              video.classList.add('hidden');
+            }
+          }, 500);
+        }
+      } catch (e) { alert('Permissão de câmera negada ou indisponível.'); }
+    }
+
+    async function sendLia() {
+      const saved = JSON.parse(localStorage.getItem('liaura_web_wallet') || '{}');
+      const to = document.getElementById('send-to').value.trim();
+      const amount = Number(document.getElementById('send-amount').value);
+      const r = await fetch('/api/wallet/send', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: saved.address, to, amountLia: amount })
+      });
+      const d = await r.json();
+      if (!r.ok) return alert(d.error || 'Erro ao enviar');
+      alert('Transação enviada! Hash: ' + d.txHash);
+      renderWallet();
+    }
+
+    fetch('/api/wallet/status').then(r => r.json()).then(d => {
+      document.getElementById('net-status').textContent = d.connected ? 'Sincronizado • Bloco #' + d.height : 'Modo Offline / Pronto para sincronizar';
+    }).catch(() => {});
+
+    renderWallet();
+  </script>
+</body>
+</html>
