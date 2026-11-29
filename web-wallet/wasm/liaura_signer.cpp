@@ -76,8 +76,10 @@ std::string scan_outputs(
 
 // Constrói e assina uma cryptonote::transaction v2 com rct::genRctSimple (CLSAG + Bulletproofs)
 std::string build_signed_tx(
-    std::string in_ephemeral_sec_hex,
-    std::string in_pub_hex,
+    std::string source_tx_pub_hex,
+    uint32_t real_out_idx,
+    std::string sender_view_sec_hex,
+    std::string sender_spend_sec_hex,
     uint64_t real_global_index,
     uint64_t in_amount,
     std::string sender_view_pub_hex,
@@ -88,11 +90,13 @@ std::string build_signed_tx(
     uint64_t fee_atomic,
     std::string decoys_csv
 ) {
-  crypto::secret_key in_sec{};
-  crypto::public_key in_pub{}, dest_pub{};
+  crypto::public_key source_tx_pub{}, in_pub{}, dest_pub{};
+  crypto::secret_key sender_view_sec{}, sender_spend_sec{}, in_sec{}, in_scalar{};
+  crypto::key_derivation in_deriv{};
   crypto::public_key sender_view_pub{}, sender_spend_pub{}, dest_view_pub{};
-  if (!hex_to_bytes(in_ephemeral_sec_hex, reinterpret_cast<uint8_t*>(&in_sec), 32) ||
-      !hex_to_bytes(in_pub_hex, reinterpret_cast<uint8_t*>(&in_pub), 32) ||
+  if (!hex_to_bytes(source_tx_pub_hex, reinterpret_cast<uint8_t*>(&source_tx_pub), 32) ||
+      !hex_to_bytes(sender_view_sec_hex, reinterpret_cast<uint8_t*>(&sender_view_sec), 32) ||
+      !hex_to_bytes(sender_spend_sec_hex, reinterpret_cast<uint8_t*>(&sender_spend_sec), 32) ||
       !hex_to_bytes(sender_view_pub_hex, reinterpret_cast<uint8_t*>(&sender_view_pub), 32) ||
       !hex_to_bytes(sender_spend_pub_hex, reinterpret_cast<uint8_t*>(&sender_spend_pub), 32) ||
       !hex_to_bytes(dest_view_pub_hex, reinterpret_cast<uint8_t*>(&dest_view_pub), 32) ||
@@ -108,13 +112,17 @@ std::string build_signed_tx(
   crypto::secret_key_to_public_key(tx_sec, tx_pub);
   cryptonote::add_tx_pub_key_to_extra(tx, tx_pub);
 
+  crypto::generate_key_derivation(source_tx_pub, sender_view_sec, in_deriv);
+  crypto::derivation_to_scalar(in_deriv, real_out_idx, in_scalar);
+  crypto::derive_public_key(in_deriv, real_out_idx, sender_spend_pub, in_pub);
+  crypto::derive_secret_key(in_deriv, real_out_idx, sender_spend_sec, in_sec);
   crypto::key_image ki{};
   crypto::generate_key_image(in_pub, in_sec, ki);
   struct RingMember { uint64_t idx; rct::ctkey pk; bool is_real; };
   std::vector<RingMember> ring;
   rct::ctkey real_pk{};
   real_pk.dest = rct::pk2rct(in_pub);
-  rct::key real_input_mask = rct::genCommitmentMask(rct::sk2rct(in_sec));
+  rct::key real_input_mask = rct::genCommitmentMask(rct::sk2rct(in_scalar));
   real_pk.mask = rct::commit(in_amount, real_input_mask);
   ring.push_back({real_global_index, real_pk, true});
 
