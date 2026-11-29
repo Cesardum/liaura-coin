@@ -85,7 +85,8 @@
       <input id="unlock-password" type="password" placeholder="Senha local da carteira" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm text-slate-100" />
       <div id="unlock-error" class="hidden text-xs text-rose-400 font-semibold"></div>
       <button onclick="unlockWallet()" class="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm">Desbloquear</button>
-      <button onclick="resetStoredWallet()" class="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 text-xs font-semibold">Resetar / Apagar Carteira Local</button>
+      <button id="unlock-recover-legacy-btn" onclick="openLegacyMigration()" class="hidden w-full py-2 rounded-xl bg-slate-800 text-amber-300 text-xs font-semibold">Recuperar / Migrar da carteira legada salva</button>
+      <button onclick="resetStoredWallet()"  class="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-rose-300 text-xs font-semibold">Resetar / Apagar Carteira Local</button>
     </section>
 
     <!-- Painel Principal da Carteira -->
@@ -251,6 +252,19 @@
       return null;
     }
 
+    
+    window.openLegacyMigration = function openLegacyMigration() {
+      const legacy = getLegacyWalletData();
+      if (!legacy) return alert('Nenhuma carteira legada encontrada.');
+      document.getElementById('onboarding').classList.add('hidden');
+      document.getElementById('unlock-box').classList.add('hidden');
+      document.getElementById('wallet-app').classList.add('hidden');
+      document.getElementById('migration-box').classList.remove('hidden');
+      document.getElementById('mig-seed-text').textContent = legacy.seed || legacy.address || '';
+      const divEl = document.getElementById('mig-divergence');
+      if (legacy.diverged) { divEl.textContent = 'Aviso: o endereço legado divergia da seed e será corrigido para ' + legacy.address; divEl.classList.remove('hidden'); } else { divEl.classList.add('hidden'); }
+    };
+
     window.migrateLegacyWallet = async function migrateLegacyWallet() {
       const legacy = getLegacyWalletData();
       if (!legacy) return renderWallet();
@@ -323,6 +337,7 @@
         document.getElementById('onboarding').classList.add('hidden');
         document.getElementById('unlock-box').classList.remove('hidden');
         document.getElementById('wallet-app').classList.add('hidden');
+        document.getElementById('unlock-recover-legacy-btn').classList.toggle('hidden', !getLegacyWalletData());
         return;
       }
       const w = activeWallet;
