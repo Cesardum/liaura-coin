@@ -37,7 +37,7 @@
     <header class="flex items-center justify-between py-3 border-b border-slate-800 mb-5">
       <div>
         <h1 class="text-lg font-extrabold text-sky-400">LiAura Web Wallet</h1>
-        <p id="net-status" class="text-xs text-slate-400">Conectando à rede LIA...</p>
+        <div class="flex items-center gap-2"><p id="net-status" class="text-xs text-slate-400">Conectando à rede LIA...</p><button onclick="syncWallet()" class="text-[11px] px-2 py-0.5 rounded bg-slate-800 text-sky-300 font-semibold">Atualizar Saldo</button></div>
       </div>
       <a href="/" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">LiAura Hub</a>
     </header>
@@ -98,7 +98,7 @@
             <div id="bal-total" class="text-3xl font-extrabold text-white mt-1">0.0000 LIA</div>
             <div id="bal-unlocked" class="text-xs text-emerald-400 mt-1">Desbloqueado: 0.0000 LIA</div>
           </div>
-          <div class="flex gap-3"><button onclick="lockWallet()" class="text-xs text-amber-300 hover:underline">Bloquear Carteira</button><button onclick="logoutWallet()" class="text-xs text-rose-400 hover:underline">Apagar</button></div>
+          <div class="flex gap-2"><button id="btn-lock-wallet" onclick="lockWallet()" class="text-xs px-2.5 py-1 rounded-lg" style="background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.45); font-weight: 600;">Bloquear Carteira</button><button id="btn-wipe-wallet" onclick="logoutWallet()" class="text-xs px-2.5 py-1 rounded-lg" style="background: rgba(239, 68, 68, 0.16); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.45); font-weight: 600;">Apagar</button></div>
         </div>
       </div>
 
@@ -134,13 +134,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v26 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v27 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed, decodeAddress } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v26-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v27-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
