@@ -100,6 +100,38 @@
     const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
     let pendingWallet = null;
 
+    let activeWallet = null;
+
+    async function deriveAesKey(password, salt) {
+      const enc = new TextEncoder();
+      const keyMat = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+      return crypto.subtle.deriveKey(
+        { name: 'PBKDF2', salt, iterations: 120000, hash: 'SHA-256' },
+        keyMat,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+    }
+
+    async function encryptWalletPayload(payloadObj, password) {
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const key = await deriveAesKey(password, salt);
+      const enc = new TextEncoder();
+      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(payloadObj)));
+      const toB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+      return { v: 1, salt: toB64(salt), iv: toB64(iv), ct: toB64(ct), address: payloadObj.address };
+    }
+
+    async function decryptWalletPayload(stored, password) {
+      const fromB64 = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+      const key = await deriveAesKey(password, fromB64(stored.salt));
+      const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(stored.iv) }, key, fromB64(stored.ct));
+      return JSON.parse(new TextDecoder().decode(pt));
+    }
+
+
     window.createWallet = function createWallet() {
       const w = generateNewWallet();
       pendingWallet = { address: w.address, seed: w.seed };
@@ -110,7 +142,17 @@
       navigator.clipboard.writeText(pendingWallet.seed);
       alert('Seed copiada!');
     }
-    window.confirmSeedBackup = function confirmSeedBackup() {
+    window.confirmSeedBackup = async function confirmSeedBackup() {
+      const pwd = prompt('Defina uma senha local para criptografar sua carteira (AES-GCM):');
+      if (!pwd || pwd.length < 6) return alert('A senha deve ter pelo menos 6 caracteres.');
+      activeWallet = pendingWallet;
+      const enc = await encryptWalletPayload(pendingWallet, pwd);
+      localStorage.setItem('liaura_web_wallet_enc', JSON.stringify(enc));
+      localStorage.removeItem('liaura_web_wallet');
+      pendingWallet = null;
+      renderWallet();
+    };
+    window._unusedConfirm = function() {
       localStorage.setItem('liaura_web_wallet', JSON.stringify(pendingWallet));
       pendingWallet = null;
       renderWallet();
@@ -130,7 +172,11 @@
       } else if (raw.length < 95) {
         return alert('Endereço LIA inválido (deve começar com Rk e ter >= 95 caracteres).');
       }
-      localStorage.setItem('liaura_web_wallet', JSON.stringify({ address, seed: raw.startsWith('Rk') ? '' : raw }));
+      const pwd = prompt('Defina uma senha local para criptografar sua carteira (AES-GCM):');
+      if (!pwd || pwd.length < 6) return alert('A senha deve ter pelo menos 6 caracteres.');
+      activeWallet = { address, seed: raw.startsWith('Rk') ? '' : raw };
+      encryptWalletPayload(activeWallet, pwd).then(enc => { localStorage.setItem('liaura_web_wallet_enc', JSON.stringify(enc)); localStorage.removeItem('liaura_web_wallet'); renderWallet(); });
+      return;
       renderWallet();
     }
 
@@ -178,7 +224,7 @@
       renderWallet();
     }
 
-    async window.startQrScan = function startQrScan() {
+    window.startQrScan = async function startQrScan() {
       const video = document.getElementById('qr-video');
       if (!navigator.mediaDevices?.getUserMedia) return alert('Câmera não suportada neste navegador.');
       try {
@@ -201,7 +247,7 @@
       } catch (e) { alert('Permissão de câmera negada ou indisponível.'); }
     }
 
-    async window.sendLia = function sendLia() {
+    window.sendLia = async function sendLia() {
       const saved = JSON.parse(localStorage.getItem('liaura_web_wallet') || '{}');
       const to = document.getElementById('send-to').value.trim();
       const amount = Number(document.getElementById('send-amount').value);
