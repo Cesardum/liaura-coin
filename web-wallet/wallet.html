@@ -136,13 +136,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v37 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v38 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed, decodeAddress } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v37-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v38-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -442,7 +442,8 @@
     }
 
     window.syncWallet = async function syncWallet() {
-      if (!activeWallet?.address) return [];
+      if (!activeWallet?.address || window.__LIAURA_SYNCING__) return window.__LIAURA_UTXOS__ || [];
+      window.__LIAURA_SYNCING__ = true;
       try {
         const infoR = await fetch('https://node.serviupedidos.com.br/json_rpc', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -455,26 +456,41 @@
         if (activeWallet.seed && typeof window.createLiauraSigner === 'function') {
           const keys = deriveWalletFromSeed(activeWallet.seed);
           const signer = await window.createLiauraSigner();
-          const ckKey = 'liaura_scan_h_' + activeWallet.address.slice(0, 16);
-          let startH = Math.max(0, Number(localStorage.getItem(ckKey) || Math.max(0, height - 1000)));
-          if (!(window.__LIAURA_UTXOS__ && window.__LIAURA_UTXOS__.length) && startH >= height) startH = Math.max(0, height - 1000);
+          const stateKey = 'liaura_scan_state_v38_' + activeWallet.address + '_mainnet';
+          let savedState = null;
+          try { savedState = JSON.parse(localStorage.getItem(stateKey) || 'null'); } catch { savedState = null; }
+          let startH = 0;
+          let found = [];
+          if (savedState && savedState.schema === 38 && Number.isInteger(savedState.height) && savedState.height >= 0 && Array.isArray(savedState.utxos)) {
+            startH = savedState.height <= height ? savedState.height : 0;
+            found = savedState.height <= height ? savedState.utxos : [];
+          }
           const txHashes = [];
+          let rpcFailed = false;
           for (let h = startH; h < height; h++) {
-            const bR = await fetch('https://node.serviupedidos.com.br/json_rpc', {
+            if ((h - startH) % 50 === 0) {
+              document.getElementById('net-status').textContent = 'Sincronizando • Bloco #' + h + ' / #' + height;
+              await new Promise(r => setTimeout(r, 0));
+            }
+            const bRes = await fetch('https://node.serviupedidos.com.br/json_rpc', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ jsonrpc: '2.0', id: '0', method: 'get_block', params: { height: h } })
-            }).then(r => r.json()).catch(() => null);
+            }).catch(() => null);
+            if (!bRes || !bRes.ok) { rpcFailed = true; break; }
+            const bR = await bRes.json().catch(() => null);
+            if (!bR || !bR.result) { rpcFailed = true; break; }
             const hashes = bR?.result?.tx_hashes || JSON.parse(bR?.result?.json || '{}')?.tx_hashes || [];
             if (bR?.result?.miner_tx_hash) txHashes.push(bR.result.miner_tx_hash);
             txHashes.push(...hashes);
           }
-          if (txHashes.length) {
-            const txR = await fetch('https://node.serviupedidos.com.br/get_transactions', {
+          if (!rpcFailed && txHashes.length) {
+            const txRes = await fetch('https://node.serviupedidos.com.br/get_transactions', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ txs_hashes: txHashes.slice(0, 100), decode_as_json: true })
-            }).then(r => r.json()).catch(() => ({}));
-            const found = [];
-            for (const entry of (txR.txs || [])) {
+            }).catch(() => null);
+            const txR = (txRes && txRes.ok) ? await txRes.json().catch(() => null) : null;
+            if (!txR) rpcFailed = true;
+            for (const entry of (txR?.txs || [])) {
               const parsed = JSON.parse(entry.as_json || '{}');
               const extra = parsed.extra || [];
               const txPubHex = extractTxPubHex(extra);
@@ -511,7 +527,8 @@
                 }
               }
             }
-            if (found.length) {
+          }
+          if (!rpcFailed && found.length) {
               const spRes = await fetch('https://node.serviupedidos.com.br/is_key_image_spent', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ key_images: found.map(u => u.key_image) })
@@ -532,10 +549,14 @@
                 '<div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex justify-between"><span>' + (u.spent ? 'Gasta' : 'Recebida') + ' (' + u.tx_hash.slice(0, 12) + '...)</span><strong class="text-sky-300">' + formatLiaAtomic(BigInt(u.amount)) + ' LIA</strong></div>'
               ).join('');
             }
+          if (!rpcFailed) {
+            localStorage.setItem(stateKey, JSON.stringify({ schema: 38, height, utxos: found }));
+            document.getElementById('net-status').textContent = 'Sincronizado • Bloco #' + height;
           }
-          localStorage.setItem(ckKey, String(height));
         }
-      } catch {}
+      } catch (e) { console.error('syncWallet error:', e); } finally {
+        window.__LIAURA_SYNCING__ = false;
+      }
       return window.__LIAURA_UTXOS__ || [];
     };
 
