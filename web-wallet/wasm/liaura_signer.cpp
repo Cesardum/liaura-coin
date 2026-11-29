@@ -184,6 +184,11 @@ extern "C" void sc_reduce32copy(unsigned char *sc, const unsigned char *in) {
   std::memcpy(sc, in, 32);
   sc_reduce32(sc);
 }
-namespace hw { namespace core {
-  void register_all(std::map<std::string, std::unique_ptr<hw::device>>&) {}
-}}
+
+
+namespace cryptonote {
+  void get_transaction_prefix_hash(const transaction_prefix& tx, crypto::hash& h) {
+    std::string blob = t_serializable_object_to_blob(tx);
+    crypto::cn_fast_hash(blob.data(), blob.size(), h);
+  }
+}
