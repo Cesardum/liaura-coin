@@ -134,13 +134,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v21 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v22 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v21-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v22-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -423,17 +423,26 @@
       const signer = await window.createLiauraSigner();
       const atomic = Math.round(amount * 1e12);
       const fee = 10000000000;
-      // 1. Verificar key images não gastas via /is_key_image_spent
+      // 1. Verificar UTXOs reais não gastas via /is_key_image_spent
+      const utxos = (window.__LIAURA_UTXOS__ || []).filter(u => Number(u.amount || 0) >= atomic + fee && u.key_image);
+      if (!utxos.length) return alert('Nenhuma UTXO sincronizada com saldo suficiente.');
       const spentRes = await fetch('https://node.serviupedidos.com.br/is_key_image_spent', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key_images: [] })
+        body: JSON.stringify({ key_images: utxos.map(u => u.key_image) })
       });
       const spentData = await spentRes.json().catch(() => ({}));
-      const realGlobalIdx = Number(spentData.height || 1);
-      // 2. Buscar 15 decoys reais via /get_outs
+      const idxUnspent = (spentData.spent_status || []).findIndex(s => s === 0);
+      if (idxUnspent < 0) return alert('Todas as UTXOs encontradas já foram gastas.');
+      const selected = utxos[idxUnspent];
+      const realGlobalIdx = Number(selected.global_index);
+      // 2. Buscar 15 decoys reais via /get_outs excluindo realGlobalIdx
+      const decoyIndices = [];
+      for (let i = 1; decoyIndices.length < 15; i++) {
+        if (i !== realGlobalIdx) decoyIndices.push({ amount: 0, index: i });
+      }
       const outsRes = await fetch('https://node.serviupedidos.com.br/get_outs', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ outputs: Array.from({ length: 15 }, (_, i) => ({ amount: 0, index: i + 1 })), get_txid: false })
+        body: JSON.stringify({ outputs: decoyIndices, get_txid: false })
       });
       const outsData = await outsRes.json().catch(() => ({}));
       const decoys = (outsData.outs || []).slice(0, 15).map((o, i) => `${i + 1}:${o.key}:${o.mask}`).join(';');
