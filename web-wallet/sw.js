@@ -1,4 +1,4 @@
-const CACHE_NAME = 'liaura-wallet-v34-live-send';
+const CACHE_NAME = 'liaura-wallet-v35-live-send';
 const CORE_ASSETS = ['/wallet', '/manifest.json', '/crypto-liaura.bundle.js', '/liaura-signer.js', '/liaura-signer.wasm'];
 
 self.addEventListener('install', (event) => {

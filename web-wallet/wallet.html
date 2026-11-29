@@ -136,13 +136,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v34 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v35 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed, decodeAddress } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v34-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v35-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -420,7 +420,32 @@
       } catch (e) { alert('Permissão de câmera negada ou indisponível.'); }
     }
 
-        window.syncWallet = async function syncWallet() {
+        function extractTxPubHex(extra) {
+      if (typeof extra === 'string') {
+        const idx = extra.indexOf('01');
+        return idx >= 0 && extra.length >= idx + 66 ? extra.slice(idx + 2, idx + 66) : '';
+      }
+      if (Array.isArray(extra)) {
+        const pos = extra.indexOf(1);
+        if (pos >= 0 && extra.length >= pos + 33) {
+          return extra.slice(pos + 1, pos + 33).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+      }
+      return '';
+    }
+
+    function decodeRctAmount(ecdhAmountHex, scalarHex) {
+      if (!ecdhAmountHex || ecdhAmountHex.length < 16) return 0;
+      const toU64LE = (h) => {
+        let v = 0n;
+        for (let i = 7; i >= 0; i--) v = (v << 8n) + BigInt(parseInt(h.slice(i * 2, i * 2 + 2), 16));
+        return v;
+      };
+      if (!scalarHex || scalarHex.length !== 64) return Number(toU64LE(ecdhAmountHex));
+      return Number(toU64LE(ecdhAmountHex) ^ toU64LE(scalarHex.slice(0, 16)));
+    }
+
+    window.syncWallet = async function syncWallet() {
       if (!activeWallet?.address) return [];
       try {
         const infoR = await fetch('https://node.serviupedidos.com.br/json_rpc', {
@@ -435,7 +460,8 @@
           const keys = deriveWalletFromSeed(activeWallet.seed);
           const signer = await window.createLiauraSigner();
           const ckKey = 'liaura_scan_h_' + activeWallet.address.slice(0, 16);
-          const startH = Math.max(0, Number(localStorage.getItem(ckKey) || Math.max(0, height - 1000)));
+          let startH = Math.max(0, Number(localStorage.getItem(ckKey) || Math.max(0, height - 1000)));
+          if (!(window.__LIAURA_UTXOS__ && window.__LIAURA_UTXOS__.length) && startH >= height) startH = Math.max(0, height - 1000);
           const txHashes = [];
           for (let h = startH; h < height; h++) {
             const bR = await fetch('https://node.serviupedidos.com.br/json_rpc', {
@@ -455,8 +481,8 @@
             for (const entry of (txR.txs || [])) {
               const parsed = JSON.parse(entry.as_json || '{}');
               const extra = parsed.extra || [];
-              if (extra[0] !== 1 || extra.length < 33) continue;
-              const txPubHex = extra.slice(1, 33).map(b => b.toString(16).padStart(2, '0')).join('');
+              const txPubHex = extractTxPubHex(extra);
+              if (!txPubHex) continue;
               const vouts = parsed.vout || [];
               for (let j = 0; j < vouts.length; j++) {
                 const outPk = vouts[j]?.target?.tagged_key?.key || vouts[j]?.target?.key || '';
@@ -466,7 +492,7 @@
                   found.push({
                     global_index: (entry.output_indices || [])[j] ?? j,
                     out_idx: j,
-                    amount: Number(vouts[j].amount || 0) || (parsed.rct_signatures?.ecdhInfo?.[j]?.amount ? 1000000000000 : 0),
+                    amount: Number(vouts[j].amount || 0) || decodeRctAmount(parsed.rct_signatures?.ecdhInfo?.[j]?.amount, sc.derivation_scalar || ''),
                     tx_pub_hex: txPubHex,
                     key_image: sc.key_image,
                     block_height: Number(entry.block_height || height),
