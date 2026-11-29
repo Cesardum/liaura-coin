@@ -100,7 +100,7 @@
             <div id="bal-total" class="text-3xl font-extrabold text-white mt-1">0.0000 LIA</div>
             <div id="bal-unlocked" class="text-xs text-emerald-400 mt-1">Desbloqueado: 0.0000 LIA</div>
           </div>
-          <div class="flex gap-2"><button id="btn-lock-wallet" onclick="lockWallet()" class="text-xs px-2.5 py-1 rounded-lg" style="background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.45); font-weight: 600;">Bloquear Carteira</button><button id="btn-wipe-wallet" onclick="logoutWallet()" class="text-xs px-2.5 py-1 rounded-lg" style="background: rgba(239, 68, 68, 0.16); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.45); font-weight: 600;">Apagar</button></div>
+          <div class="flex gap-2"><button id="btn-export-keys" onclick="exportKeys()" class="text-xs px-2.5 py-1 rounded-lg bg-slate-800 text-sky-300 font-semibold">Exportar Chaves</button><button id="btn-lock-wallet" onclick="lockWallet()" class="text-xs px-2.5 py-1 rounded-lg" style="background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.45); font-weight: 600;">Bloquear Carteira</button><button id="btn-wipe-wallet" onclick="logoutWallet()" class="text-xs px-2.5 py-1 rounded-lg" style="background: rgba(239, 68, 68, 0.16); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.45); font-weight: 600;">Apagar</button></div>
         </div>
       </div>
 
@@ -136,13 +136,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v32 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v33 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed, decodeAddress } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v32-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v33-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -304,6 +304,18 @@
       } catch {
         errEl.textContent = 'Senha incorreta. Tente novamente.';
         errEl.classList.remove('hidden');
+      }
+    };
+
+        window.exportKeys = async function exportKeys() {
+      const pwd = prompt('Digite sua senha local para exibir sua Seed e View Key:');
+      if (!pwd) return;
+      try {
+        const dec = await decryptWalletPayload(JSON.parse(localStorage.getItem('liaura_web_wallet_enc')), pwd);
+        const k = dec.seed ? deriveWalletFromSeed(dec.seed) : {};
+        alert('Seed (25 palavras):\n' + (dec.seed || 'N/A') + '\n\nPrivate View Key:\n' + (k.privateViewKey || 'N/A'));
+      } catch {
+        alert('Senha incorreta.');
       }
     };
 
