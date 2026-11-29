@@ -136,13 +136,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v28 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v29 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed, decodeAddress } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v28-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v29-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -418,6 +418,70 @@
         const info = await infoR.json();
         const height = Number(info?.result?.height || 0);
         document.getElementById('net-status').textContent = 'Sincronizado • Bloco #' + height;
+
+        if (activeWallet.seed && typeof window.createLiauraSigner === 'function') {
+          const keys = deriveWalletFromSeed(activeWallet.seed);
+          const signer = await window.createLiauraSigner();
+          const ckKey = 'liaura_scan_h_' + activeWallet.address.slice(0, 16);
+          const startH = Math.max(0, Number(localStorage.getItem(ckKey) || Math.max(0, height - 200)));
+          const txHashes = [];
+          for (let h = startH; h < height && txHashes.length < 100; h++) {
+            const bR = await fetch('https://node.serviupedidos.com.br/json_rpc', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ jsonrpc: '2.0', id: '0', method: 'get_block', params: { height: h } })
+            }).then(r => r.json()).catch(() => null);
+            const hashes = bR?.result?.tx_hashes || [];
+            if (bR?.result?.miner_tx_hash) txHashes.push(bR.result.miner_tx_hash);
+            txHashes.push(...hashes);
+          }
+          if (txHashes.length) {
+            const txR = await fetch('https://node.serviupedidos.com.br/get_transactions', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ txs_hashes: txHashes.slice(0, 100), decode_as_json: true })
+            }).then(r => r.json()).catch(() => ({}));
+            const found = [];
+            for (const entry of (txR.txs || [])) {
+              const parsed = JSON.parse(entry.as_json || '{}');
+              const extra = parsed.extra || [];
+              if (extra[0] !== 1 || extra.length < 33) continue;
+              const txPubHex = extra.slice(1, 33).map(b => b.toString(16).padStart(2, '0')).join('');
+              const vouts = parsed.vout || [];
+              for (let j = 0; j < vouts.length; j++) {
+                const outPk = vouts[j]?.target?.tagged_key?.key || vouts[j]?.target?.key || '';
+                if (outPk.length !== 64) continue;
+                const sc = JSON.parse(signer.scan_outputs(txPubHex, outPk, j, keys.privateViewKey, keys.publicSpendKey, keys.privateSpendKey));
+                if (sc.ok && sc.mine) {
+                  found.push({
+                    global_index: (entry.output_indices || [])[j] ?? j,
+                    out_idx: j,
+                    amount: Number(vouts[j].amount || 0),
+                    tx_pub_hex: txPubHex,
+                    key_image: sc.key_image,
+                    block_height: Number(entry.block_height || height),
+                    tx_hash: entry.tx_hash || ''
+                  });
+                }
+              }
+            }
+            if (found.length) {
+              const spR = await fetch('https://node.serviupedidos.com.br/is_key_image_spent', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ key_images: found.map(u => u.key_image) })
+              }).then(r => r.json()).catch(() => ({}));
+              const statuses = spR.spent_status || [];
+              found.forEach((u, idx) => { u.spent = statuses[idx] === 1; });
+              window.__LIAURA_UTXOS__ = found.filter(u => !u.spent);
+              const totalAt = window.__LIAURA_UTXOS__.reduce((a, u) => a + u.amount, 0);
+              const unlAt = window.__LIAURA_UTXOS__.filter(u => height - u.block_height >= 10).reduce((a, u) => a + u.amount, 0);
+              document.getElementById('bal-total').textContent = (totalAt / 1e12).toFixed(4) + ' LIA';
+              document.getElementById('bal-unlocked').textContent = 'Desbloqueado: ' + (unlAt / 1e12).toFixed(4) + ' LIA';
+              document.getElementById('tx-list').innerHTML = found.map(u =>
+                '<div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex justify-between"><span>' + (u.spent ? 'Gasta' : 'Recebida') + ' (' + u.tx_hash.slice(0, 12) + '...)</span><strong class="text-sky-300">' + (u.amount / 1e12).toFixed(4) + ' LIA</strong></div>'
+              ).join('');
+            }
+          }
+          localStorage.setItem(ckKey, String(height));
+        }
       } catch {}
       return window.__LIAURA_UTXOS__ || [];
     };
