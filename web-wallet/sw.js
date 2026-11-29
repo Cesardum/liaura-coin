@@ -1,5 +1,5 @@
-const CACHE_NAME = 'liaura-wallet-v6-noncustodial';
-const CORE_ASSETS = ['/wallet', '/manifest.json', '/crypto-liaura.bundle.js'];
+const CACHE_NAME = 'liaura-wallet-v7-wasm-signer';
+const CORE_ASSETS = ['/wallet', '/manifest.json', '/crypto-liaura.bundle.js', '/liaura-signer.js', '/liaura-signer.wasm'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -23,7 +23,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || event.request.url.includes('/api/')) return;
   const url = new URL(event.request.url);
-  if (['/wallet', '/wallet.html', '/crypto-liaura.bundle.js'].includes(url.pathname)) {
+  if (['/wallet', '/wallet.html', '/crypto-liaura.bundle.js', '/liaura-signer.js', '/liaura-signer.wasm'].includes(url.pathname)) {
     event.respondWith(
       fetch(event.request)
         .then((res) => {
