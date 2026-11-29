@@ -29,7 +29,9 @@
     .text-sky-400 { color: #38bdf8; } .text-sky-300 { color: #7dd3fc; } .text-emerald-400 { color: #34d399; } .text-amber-300 { color: #fcd34d; } .text-rose-400 { color: #fb7185; } .text-rose-300 { color: #fda4af; }
     .text-3xl { font-size: 1.875rem; } .text-lg { font-size: 1.125rem; } .text-base { font-size: 1rem; } .text-sm { font-size: .875rem; } .text-xs { font-size: .75rem; } .text-\[11px\] { font-size: 11px; }
     .font-extrabold { font-weight: 800; } .font-bold { font-weight: 700; } .font-semibold { font-weight: 600; } .font-mono { font-family: ui-monospace, monospace; }
-    button { cursor: pointer; border: none; } input, textarea { color: #f1f5f9; background: #020617; border: 1px solid #1e293b; }
+    button { cursor: pointer; border: none; }
+    .tab-btn { background: #0f172a; color: #cbd5e1; border: 1px solid #1e293b; }
+    .tab-btn.active { background: #38bdf8 !important; color: #090d16 !important; font-weight: 700; border-color: #38bdf8 !important; } input, textarea { color: #f1f5f9; background: #020617; border: 1px solid #1e293b; }
   </style>
 </head>
 <body class="bg-[#0b0f17] text-slate-100 min-h-screen font-sans">
@@ -104,9 +106,9 @@
 
       <!-- Abas -->
       <div class="grid grid-cols-3 gap-2">
-        <button onclick="showTab('receive')" id="tab-receive" class="py-2 rounded-xl bg-sky-500/20 border border-sky-500/40 text-sky-300 text-xs font-bold">Receber LIA</button>
-        <button onclick="showTab('send')" id="tab-send" class="py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-bold">Enviar LIA</button>
-        <button onclick="showTab('history')" id="tab-history" class="py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-bold">Histórico</button>
+        <button onclick="showTab('receive')" id="tab-receive" class="tab-btn active py-2 rounded-xl bg-sky-500/20 border border-sky-500/40 text-sky-300 text-xs font-bold">Receber LIA</button>
+        <button onclick="showTab('send')" id="tab-send" class="tab-btn py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-bold">Enviar LIA</button>
+        <button onclick="showTab('history')" id="tab-history" class="tab-btn py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-bold">Histórico</button>
       </div>
 
       <!-- Receber -->
@@ -134,13 +136,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v27 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v28 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed, decodeAddress } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v27-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v28-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -371,6 +373,7 @@
     window.showTab = function showTab(t) {
       ['receive','send','history'].forEach(x => {
         document.getElementById('panel-' + x).classList.toggle('hidden', x !== t);
+        document.getElementById('tab-' + x).classList.toggle('active', x === t);
       });
     }
     window.copyAddress = function copyAddress() {
@@ -407,13 +410,16 @@
 
         window.syncWallet = async function syncWallet() {
       if (!activeWallet?.address) return [];
-      const r = await fetch('/api/wallet/balance', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ address: activeWallet.address })
-      });
-      const d = await r.json().catch(() => ({}));
-      window.__LIAURA_UTXOS__ = Array.isArray(d.utxos) ? d.utxos : (window.__LIAURA_UTXOS__ || []);
-      return window.__LIAURA_UTXOS__;
+      try {
+        const infoR = await fetch('https://node.serviupedidos.com.br/json_rpc', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: '0', method: 'get_info' })
+        });
+        const info = await infoR.json();
+        const height = Number(info?.result?.height || 0);
+        document.getElementById('net-status').textContent = 'Sincronizado • Bloco #' + height;
+      } catch {}
+      return window.__LIAURA_UTXOS__ || [];
     };
 
     window.sendLia = async function sendLia() {
