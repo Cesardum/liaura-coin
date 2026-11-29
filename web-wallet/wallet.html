@@ -67,6 +67,15 @@
       </div>
     </section>
 
+    <!-- Migração Segura Obrigatória de Dados Legados -->
+    <section id="migration-box" class="hidden rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-3">
+      <h2 class="text-base font-bold text-amber-300">Migração Segura Obrigatória</h2>
+      <p class="text-xs text-slate-300">Detectamos uma carteira em formato antigo neste navegador. Faça backup das 25 palavras abaixo e defina uma senha para criptografar com AES-GCM 256 bits:</p>
+      <div id="mig-seed-text" class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-sky-300 break-all"></div>
+      <input id="mig-password" type="password" placeholder="Nova senha local (mín. 6 caracteres)" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm text-slate-100" />
+      <button onclick="migrateLegacyWallet()" class="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">Criptografar e Migrar Carteira</button>
+    </section>
+
     <!-- Desbloquear Carteira Criptografada -->
     <section id="unlock-box" class="hidden rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-3">
       <h2 class="text-base font-bold text-white">Desbloquear Carteira</h2>
@@ -211,9 +220,32 @@
       renderWallet();
     }
 
-    // Limpeza automática de chaves legadas em texto puro
-    localStorage.removeItem('liaura_web_wallet');
-    localStorage.removeItem('liaura_wallet_seed');
+    function getLegacyWalletData() {
+      try {
+        const raw = localStorage.getItem('liaura_web_wallet');
+        if (raw) return JSON.parse(raw);
+        const seedOnly = localStorage.getItem('liaura_wallet_seed');
+        if (seedOnly) return { seed: seedOnly, address: deriveWalletFromSeed(seedOnly).address };
+      } catch {}
+      return null;
+    }
+
+    window.migrateLegacyWallet = async function migrateLegacyWallet() {
+      const legacy = getLegacyWalletData();
+      if (!legacy) return renderWallet();
+      const pwd = document.getElementById('mig-password').value;
+      if (!pwd || pwd.length < 6) return alert('A senha deve ter pelo menos 6 caracteres.');
+      const enc = await encryptWalletPayload(legacy, pwd);
+      localStorage.setItem('liaura_web_wallet_enc', JSON.stringify(enc));
+      // Somente remove as chaves antigas após confirmar gravação e leitura do cofre cifrado
+      const check = await decryptWalletPayload(JSON.parse(localStorage.getItem('liaura_web_wallet_enc')), pwd);
+      if (!check || check.address !== legacy.address) return alert('Falha na verificação do cofre cifrado.');
+      localStorage.removeItem('liaura_web_wallet');
+      localStorage.removeItem('liaura_wallet_seed');
+      activeWallet = check;
+      document.getElementById('mig-password').value = '';
+      renderWallet();
+    };
 
     window.unlockWallet = async function unlockWallet() {
       const errEl = document.getElementById('unlock-error');
@@ -246,11 +278,22 @@
     async function renderWallet() {
       const rawEnc = localStorage.getItem('liaura_web_wallet_enc');
       if (!rawEnc) {
+        const legacy = getLegacyWalletData();
+        if (legacy) {
+          document.getElementById('onboarding').classList.add('hidden');
+          document.getElementById('migration-box').classList.remove('hidden');
+          document.getElementById('unlock-box').classList.add('hidden');
+          document.getElementById('wallet-app').classList.add('hidden');
+          document.getElementById('mig-seed-text').textContent = legacy.seed || legacy.address || '';
+          return;
+        }
         document.getElementById('onboarding').classList.remove('hidden');
+        document.getElementById('migration-box').classList.add('hidden');
         document.getElementById('unlock-box').classList.add('hidden');
         document.getElementById('wallet-app').classList.add('hidden');
         return;
       }
+      document.getElementById('migration-box').classList.add('hidden');
       if (!activeWallet) {
         document.getElementById('onboarding').classList.add('hidden');
         document.getElementById('unlock-box').classList.remove('hidden');
