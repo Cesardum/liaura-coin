@@ -74,6 +74,75 @@ std::string scan_outputs(
          ",\"key_image\":\"" + ki_hex + "\"}";
 }
 
+std::string scan_outputs_rct(
+    std::string tx_pub_hex,
+    std::string out_pub_hex,
+    uint32_t output_index,
+    std::string view_sec_hex,
+    std::string spend_pub_hex,
+    std::string spend_sec_hex,
+    std::string ecdh_amount_hex
+) {
+  crypto::public_key tx_pub{}, out_pub{}, spend_pub{}, derived_pub{};
+  crypto::secret_key view_sec{}, spend_sec{}, out_sec{};
+  crypto::key_derivation derivation{};
+  crypto::key_image ki{};
+
+  if (!hex_to_bytes(tx_pub_hex, reinterpret_cast<uint8_t*>(&tx_pub), 32) ||
+      !hex_to_bytes(out_pub_hex, reinterpret_cast<uint8_t*>(&out_pub), 32) ||
+      !hex_to_bytes(view_sec_hex, reinterpret_cast<uint8_t*>(&view_sec), 32) ||
+      !hex_to_bytes(spend_pub_hex, reinterpret_cast<uint8_t*>(&spend_pub), 32)) {
+    return "{\"ok\":false,\"error\":\"invalid_hex\"}";
+  }
+
+  if (!crypto::generate_key_derivation(tx_pub, view_sec, derivation)) {
+    return "{\"ok\":false,\"error\":\"derivation_failed\"}";
+  }
+  if (!crypto::derive_public_key(derivation, output_index, spend_pub, derived_pub)) {
+    return "{\"ok\":false,\"error\":\"derive_pub_failed\"}";
+  }
+
+  bool mine = (std::memcmp(&derived_pub, &out_pub, 32) == 0);
+  std::string ki_hex = "";
+  std::string decrypted_amount_str = "0";
+  bool amount_ok = false;
+
+  if (mine) {
+    if (hex_to_bytes(spend_sec_hex, reinterpret_cast<uint8_t*>(&spend_sec), 32)) {
+      crypto::derive_secret_key(derivation, output_index, spend_sec, out_sec);
+      crypto::generate_key_image(out_pub, out_sec, ki);
+      ki_hex = bytes_to_hex(reinterpret_cast<const uint8_t*>(&ki), 32);
+    }
+
+    if (ecdh_amount_hex.size() >= 16) {
+      uint8_t ecdh_bytes[8]{};
+      if (hex_to_bytes(ecdh_amount_hex.substr(0, 16), ecdh_bytes, 8)) {
+        crypto::ec_scalar scalar{};
+        crypto::derivation_to_scalar(derivation, output_index, scalar);
+        uint8_t buf[38]{};
+        std::memcpy(buf, "amount", 6);
+        std::memcpy(buf + 6, scalar.data, 32);
+        crypto::hash h{};
+        crypto::cn_fast_hash(buf, sizeof(buf), h);
+        uint64_t mask = 0;
+        uint64_t enc = 0;
+        for (int i = 0; i < 8; ++i) {
+          mask |= (static_cast<uint64_t>(static_cast<uint8_t>(h.data[i])) << (8 * i));
+          enc |= (static_cast<uint64_t>(ecdh_bytes[i]) << (8 * i));
+        }
+        uint64_t amount = enc ^ mask;
+        decrypted_amount_str = std::to_string(amount);
+        amount_ok = true;
+      }
+    }
+  }
+
+  return std::string("{\"ok\":true,\"mine\":") + (mine ? "true" : "false") +
+         ",\"key_image\":\"" + ki_hex + "\"" +
+         ",\"amount_ok\":" + (amount_ok ? "true" : "false") +
+         ",\"decrypted_amount\":\"" + decrypted_amount_str + "\"}";
+}
+
 // Constrói e assina uma cryptonote::transaction v2 com rct::genRctSimple (CLSAG + Bulletproofs)
 std::string build_signed_tx(
     std::string source_tx_pub_hex,
@@ -264,6 +333,7 @@ std::string build_signed_tx(
 
 EMSCRIPTEN_BINDINGS(liaura_signer) {
   function("scan_outputs", &scan_outputs);
+  function("scan_outputs_rct", &scan_outputs_rct);
   function("build_signed_tx", &build_signed_tx);
 }
 

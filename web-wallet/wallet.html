@@ -136,13 +136,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v36 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v37 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed, decodeAddress } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v36-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v37-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -434,15 +434,11 @@
       return '';
     }
 
-    function decodeRctAmount(ecdhAmountHex, scalarHex) {
-      if (!ecdhAmountHex || ecdhAmountHex.length < 16) return 0;
-      const toU64LE = (h) => {
-        let v = 0n;
-        for (let i = 7; i >= 0; i--) v = (v << 8n) + BigInt(parseInt(h.slice(i * 2, i * 2 + 2), 16));
-        return v;
-      };
-      if (!scalarHex || scalarHex.length !== 64) return Number(toU64LE(ecdhAmountHex));
-      return Number(toU64LE(ecdhAmountHex) ^ toU64LE(scalarHex.slice(0, 16)));
+    function formatLiaAtomic(atomic) {
+      const a = typeof atomic === 'bigint' ? atomic : BigInt(atomic || 0);
+      const whole = a / 1000000000000n;
+      const frac = (a % 1000000000000n) / 100000000n;
+      return whole.toString() + '.' + frac.toString().padStart(4, '0');
     }
 
     window.syncWallet = async function syncWallet() {
@@ -487,15 +483,29 @@
               for (let j = 0; j < vouts.length; j++) {
                 const outPk = vouts[j]?.target?.tagged_key?.key || vouts[j]?.target?.key || '';
                 if (outPk.length !== 64) continue;
-                const sc = JSON.parse(signer.scan_outputs(txPubHex, outPk, j, keys.privateViewKey, keys.publicSpendKey, keys.privateSpendKey));
+                const ecdhAmtHex = parsed.rct_signatures?.ecdhInfo?.[j]?.amount || '';
+                const sc = JSON.parse(signer.scan_outputs_rct(txPubHex, outPk, j, keys.privateViewKey, keys.publicSpendKey, keys.privateSpendKey, ecdhAmtHex));
                 if (sc.ok && sc.mine) {
+                  const plainAmt = BigInt(vouts[j].amount || 0);
+                  let amtAtomic = 0n;
+                  if (plainAmt > 0n) {
+                    amtAtomic = plainAmt;
+                  } else if (sc.amount_ok && typeof sc.decrypted_amount === 'string' && /^\d+$/.test(sc.decrypted_amount)) {
+                    amtAtomic = BigInt(sc.decrypted_amount);
+                  } else {
+                    continue;
+                  }
+                  if (amtAtomic <= 0n) continue;
+                  const dedupKey = sc.key_image || ((entry.tx_hash || '') + ':' + j);
+                  if (found.some(f => (f.key_image || (f.tx_hash + ':' + f.out_idx)) === dedupKey)) continue;
                   found.push({
                     global_index: (entry.output_indices || [])[j] ?? j,
                     out_idx: j,
-                    amount: Number(vouts[j].amount || 0) || decodeRctAmount(parsed.rct_signatures?.ecdhInfo?.[j]?.amount, sc.derivation_scalar || ''),
+                    amount: amtAtomic.toString(),
                     tx_pub_hex: txPubHex,
                     key_image: sc.key_image,
                     block_height: Number(entry.block_height || height),
+                    unlock_time: Number(parsed.unlock_time || 0),
                     tx_hash: entry.tx_hash || ''
                   });
                 }
@@ -509,12 +519,14 @@
               const statuses = spR.spent_status || [];
               found.forEach((u, idx) => { u.spent = statuses[idx] === 1; });
               window.__LIAURA_UTXOS__ = found.filter(u => !u.spent);
-              const totalAt = window.__LIAURA_UTXOS__.reduce((a, u) => a + u.amount, 0);
-              const unlAt = window.__LIAURA_UTXOS__.filter(u => height - u.block_height >= 10).reduce((a, u) => a + u.amount, 0);
-              document.getElementById('bal-total').textContent = (totalAt / 1e12).toFixed(4) + ' LIA';
-              document.getElementById('bal-unlocked').textContent = 'Desbloqueado: ' + (unlAt / 1e12).toFixed(4) + ' LIA';
+              const nowSec = Math.floor(Date.now() / 1000);
+              const isUnlocked = (u) => (height - u.block_height >= 10) && (!u.unlock_time || (u.unlock_time < 500000000 ? height >= u.unlock_time : nowSec >= u.unlock_time));
+              const totalAt = window.__LIAURA_UTXOS__.reduce((a, u) => a + BigInt(u.amount), 0n);
+              const unlAt = window.__LIAURA_UTXOS__.filter(isUnlocked).reduce((a, u) => a + BigInt(u.amount), 0n);
+              document.getElementById('bal-total').textContent = formatLiaAtomic(totalAt) + ' LIA';
+              document.getElementById('bal-unlocked').textContent = 'Desbloqueado: ' + formatLiaAtomic(unlAt) + ' LIA';
               document.getElementById('tx-list').innerHTML = found.map(u =>
-                '<div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex justify-between"><span>' + (u.spent ? 'Gasta' : 'Recebida') + ' (' + u.tx_hash.slice(0, 12) + '...)</span><strong class="text-sky-300">' + (u.amount / 1e12).toFixed(4) + ' LIA</strong></div>'
+                '<div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex justify-between"><span>' + (u.spent ? 'Gasta' : 'Recebida') + ' (' + u.tx_hash.slice(0, 12) + '...)</span><strong class="text-sky-300">' + formatLiaAtomic(BigInt(u.amount)) + ' LIA</strong></div>'
               ).join('');
             }
           }
