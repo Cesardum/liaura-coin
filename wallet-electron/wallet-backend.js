@@ -8,8 +8,22 @@ const os = require('os');
 const crypto = require('crypto');
 const dns = require('dns').promises;
 
-const DEFAULT_WALLET_RPC = process.env.LIAURA_WALLET_RPC_BIN ||
-  '/mnt/RASEC-PROJETOS/LIAURA-COIN/liaura-build-release-a/bin/liaura-wallet-rpc';
+function resolveWalletRpcBin() {
+  if (process.env.LIAURA_WALLET_RPC_BIN) return process.env.LIAURA_WALLET_RPC_BIN;
+  const binName = process.platform === 'win32' ? 'liaura-wallet-rpc.exe' : 'liaura-wallet-rpc';
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, 'bin', binName) : null,
+    path.join(__dirname, 'bin', binName),
+    path.join(__dirname, '..', 'bin', binName),
+    path.join('/mnt/RASEC-PROJETOS/LIAURA-COIN/liaura-build-release-a/bin', binName),
+  ].filter(Boolean);
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return candidates[0];
+}
+
+const DEFAULT_WALLET_RPC = resolveWalletRpcBin();
 
 function getFreePort() {
   return new Promise((resolve, reject) => {
