@@ -8,6 +8,7 @@
 #include "ringct/rctSigs.h"
 #include "cryptonote_basic/cryptonote_basic.h"
 #include "cryptonote_basic/cryptonote_format_utils.h"
+#include "device/device_default.hpp"
 
 using namespace emscripten;
 
@@ -128,6 +129,7 @@ std::string build_signed_tx(
   rct::keyV amount_keys{rct::skGen()};
   rct::ctkeyV outSk;
   rct::RCTConfig rct_config{rct::RangeProofPaddedBulletproof, 3};
+  hw::core::device_default hwdev;
 
   try {
   tx.rct_signatures = rct::genRctSimple(
@@ -142,7 +144,7 @@ std::string build_signed_tx(
       std::vector<unsigned int>{0},
       outSk,
       rct_config,
-      hw::get_device("default")
+      hwdev
   );
 
   std::string blob = cryptonote::tx_to_blob(tx);
@@ -150,6 +152,9 @@ std::string build_signed_tx(
   } catch (const std::exception& e) {
     return std::string("{\"ok\":false,\"error\":\"") + e.what() + "\"}";
   }
+  std::string blob = cryptonote::t_serializable_object_to_blob(tx);
+  crypto::hash tx_hash{};
+  crypto::cn_fast_hash(blob.data(), blob.size(), tx_hash);
   return std::string("{\"ok\":true,\"tx_as_hex\":\"") +
          bytes_to_hex(reinterpret_cast<const uint8_t*>(blob.data()), blob.size()) +
          "\",\"tx_hash\":\"" +
