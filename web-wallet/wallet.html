@@ -136,13 +136,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v35 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v36 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed, decodeAddress } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v35-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v36-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -299,8 +299,8 @@
       try {
         activeWallet = await decryptWalletPayload(JSON.parse(rawEnc), pwd);
         document.getElementById('unlock-password').value = '';
-        await window.syncWallet();
         renderWallet();
+        window.syncWallet().catch(() => {});
       } catch {
         errEl.textContent = 'Senha incorreta. Tente novamente.';
         errEl.classList.remove('hidden');
