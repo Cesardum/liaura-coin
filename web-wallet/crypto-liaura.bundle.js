@@ -2376,9 +2376,39 @@ function generateNewWallet() {
   const seed = bytesToSeed25(reduced);
   return { seed, ...deriveWalletFromSeed(seed) };
 }
+function decodeAddress(addr) {
+  if (!addr || !addr.startsWith("Rk") || addr.length < 95) throw new Error("Endere\xE7o LIA inv\xE1lido.");
+  const B58_FULL = [0, 2, 3, 5, 6, 7, 9, 10, 11];
+  const bytes = [];
+  for (let i = 0; i < addr.length; ) {
+    const chunkLen = Math.min(11, addr.length - i);
+    const blockLen = B58_FULL.indexOf(chunkLen);
+    if (blockLen <= 0) throw new Error("Bloco Base58 inv\xE1lido.");
+    let num = 0n;
+    for (let j = 0; j < chunkLen; j++) {
+      const idx = B58_ALPHABET.indexOf(addr[i + j]);
+      if (idx < 0) throw new Error("Caractere Base58 inv\xE1lido.");
+      num = num * 58n + BigInt(idx);
+    }
+    const block = new Uint8Array(blockLen);
+    for (let k = blockLen - 1; k >= 0; k--) {
+      block[k] = Number(num & 0xffn);
+      num >>= 8n;
+    }
+    bytes.push(...block);
+    i += chunkLen;
+  }
+  const u8 = new Uint8Array(bytes);
+  if (u8.length < 70) throw new Error("Payload de endere\xE7o inv\xE1lido.");
+  return {
+    publicSpendKey: bytesToHex3(u8.slice(2, 34)),
+    publicViewKey: bytesToHex3(u8.slice(34, 66))
+  };
+}
 export {
   bytesToHex3 as bytesToHex,
   bytesToSeed25,
+  decodeAddress,
   deriveWalletFromSeed,
   encodeBase58Monero,
   generateNewWallet,
