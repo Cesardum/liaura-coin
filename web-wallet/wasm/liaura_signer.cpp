@@ -114,7 +114,8 @@ std::string build_signed_tx(
   std::vector<RingMember> ring;
   rct::ctkey real_pk{};
   real_pk.dest = rct::pk2rct(in_pub);
-  real_pk.mask = rct::commit(in_amount, rct::identity());
+  rct::key real_input_mask = rct::genCommitmentMask(rct::sk2rct(in_sec));
+  real_pk.mask = rct::commit(in_amount, real_input_mask);
   ring.push_back({real_global_index, real_pk, true});
 
   size_t pos = 0;
@@ -201,7 +202,7 @@ std::string build_signed_tx(
 
   rct::ctkey in_sk{};
   in_sk.dest = rct::sk2rct(in_sec);
-  in_sk.mask = rct::identity();
+  in_sk.mask = real_input_mask;
   rct::ctkeyV inSk{in_sk};
 
   rct::ctkeyM mixRing(1);
