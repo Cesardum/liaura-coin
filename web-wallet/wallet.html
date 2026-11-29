@@ -104,17 +104,14 @@
         <button onclick="copyAddress()" class="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm">Copiar Endereço LIA</button>
       </div>
 
-      <!-- Enviar -->
+      <!-- Enviar (desativado durante auditoria de assinatura client-side) -->
       <div id="panel-send" class="hidden rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-3">
-        <div class="flex justify-between items-center">
-          <label class="text-xs text-slate-400">Endereço Destino (Rk...)</label>
-          <button onclick="startQrScan()" class="text-xs px-2.5 py-1 rounded bg-slate-800 text-sky-300 font-semibold">Ler QR Câmera</button>
+        <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-amber-300 leading-relaxed">
+          Envio Web em auditoria de assinatura client-side — para enviar LIA agora, restaure sua seed de 25 palavras na <strong>LiAura Wallet Desktop (v1.2.2)</strong> ou <strong>liaura-wallet-cli</strong>.
         </div>
-        <video id="qr-video" class="hidden w-full rounded-xl border border-slate-700" playsinline></video>
-        <input id="send-to" placeholder="Rks2Wu..." class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs font-mono" />
-        <label class="text-xs text-slate-400 block">Valor em LIA</label>
-        <input id="send-amount" type="number" step="0.0001" min="0" placeholder="0.00" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm" />
-        <button onclick="sendLia()" class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm">Confirmar Envio</button>
+        <input id="send-to" disabled placeholder="Rks2Wu..." class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs font-mono" style="opacity:0.5;" />
+        <input id="send-amount" disabled type="number" placeholder="0.00" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm" style="opacity:0.5;" />
+        <button disabled class="w-full py-2.5 rounded-xl bg-slate-800 text-slate-400 font-bold text-sm" style="cursor:not-allowed;">Envio temporariamente desativado</button>
       </div>
 
       <!-- Histórico -->
@@ -122,11 +119,12 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v3 - AES-GCM</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v4 - AES-GCM</footer>
   </div>
 
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed } from '/crypto-liaura.bundle.js';
+    window.__LIAURA_WALLET_BUILD__ = 'v4-hardened';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -320,17 +318,7 @@
     }
 
     window.sendLia = async function sendLia() {
-      const saved = activeWallet || {};
-      const to = document.getElementById('send-to').value.trim();
-      const amount = Number(document.getElementById('send-amount').value);
-      const r = await fetch('/api/wallet/send', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from: saved.address, to, amountLia: amount })
-      });
-      const d = await r.json();
-      if (!r.ok) return alert(d.error || 'Erro ao enviar');
-      alert('Transação enviada! Hash: ' + d.txHash);
-      renderWallet();
+      alert('Envio Web em auditoria de assinatura client-side. Utilize a LiAura Wallet Desktop (v1.2.2) ou liaura-wallet-cli.');
     }
 
     fetch('/api/wallet/status').then(r => r.json()).then(d => {
