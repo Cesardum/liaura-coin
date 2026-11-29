@@ -92,46 +92,41 @@
     </section>
   </div>
 
-  <script>
+  <script type="module">
+    import { generateNewWallet, deriveWalletFromSeed } from '/crypto-liaura.bundle.js';
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
     const WORDS = ['agua','alvorada','aurora','brisa','caminho','campo','canto','catedral','chave','cidade','claridade','colina','estrela','farol','floresta','fonte','forca','horizonte','ilha','jardim','lagoa','liberdade','lua','luz','mar','montanha','nuvem','onda','ouro','paz','pedra','planicie','ponte','porto','prata','raio','rio','rocha','semente','serra','sol','sonho','terra','trilha','vale','vento','vida','vitoria'];
     const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
     let pendingWallet = null;
 
-    function randomB58(len) {
-      const arr = new Uint8Array(len); crypto.getRandomValues(arr);
-      return Array.from(arr, b => B58[b % B58.length]).join('');
-    }
-    function generateAddress() { return 'Rk' + randomB58(93); }
-    function generateSeed25() {
-      const arr = new Uint8Array(25); crypto.getRandomValues(arr);
-      return Array.from(arr, b => WORDS[b % WORDS.length]).join(' ');
-    }
-
-    function createWallet() {
-      pendingWallet = { address: generateAddress(), seed: generateSeed25() };
+    window.createWallet = function createWallet() {
+      const w = generateNewWallet();
+      pendingWallet = { address: w.address, seed: w.seed };
       document.getElementById('new-seed-text').textContent = pendingWallet.seed;
       document.getElementById('seed-backup-box').classList.remove('hidden');
     }
-    function copySeed() {
+    window.copySeed = function copySeed() {
       navigator.clipboard.writeText(pendingWallet.seed);
       alert('Seed copiada!');
     }
-    function confirmSeedBackup() {
+    window.confirmSeedBackup = function confirmSeedBackup() {
       localStorage.setItem('liaura_web_wallet', JSON.stringify(pendingWallet));
       pendingWallet = null;
       renderWallet();
     }
 
-    function importWallet() {
+    window.importWallet = function importWallet() {
       const raw = document.getElementById('import-input').value.trim();
       if (!raw) return alert('Informe a seed de 25 palavras ou endereço Rk...');
       let address = raw;
       if (!raw.startsWith('Rk')) {
-        const words = raw.split(/\s+/);
-        if (words.length < 12) return alert('Seed inválida. Informe as 25 palavras.');
-        address = generateAddress();
+        try {
+          const derived = deriveWalletFromSeed(raw);
+          address = derived.address;
+        } catch (e) {
+          return alert(e.message || 'Seed de 25 palavras inválida.');
+        }
       } else if (raw.length < 95) {
         return alert('Endereço LIA inválido (deve começar com Rk e ter >= 95 caracteres).');
       }
@@ -169,21 +164,21 @@
       } catch {}
     }
 
-    function showTab(t) {
+    window.showTab = function showTab(t) {
       ['receive','send','history'].forEach(x => {
         document.getElementById('panel-' + x).classList.toggle('hidden', x !== t);
       });
     }
-    function copyAddress() {
+    window.copyAddress = function copyAddress() {
       navigator.clipboard.writeText(document.getElementById('pub-address').textContent);
       alert('Endereço LIA copiado!');
     }
-    function logoutWallet() {
+    window.logoutWallet = function logoutWallet() {
       localStorage.removeItem('liaura_web_wallet');
       renderWallet();
     }
 
-    async function startQrScan() {
+    async window.startQrScan = function startQrScan() {
       const video = document.getElementById('qr-video');
       if (!navigator.mediaDevices?.getUserMedia) return alert('Câmera não suportada neste navegador.');
       try {
@@ -206,7 +201,7 @@
       } catch (e) { alert('Permissão de câmera negada ou indisponível.'); }
     }
 
-    async function sendLia() {
+    async window.sendLia = function sendLia() {
       const saved = JSON.parse(localStorage.getItem('liaura_web_wallet') || '{}');
       const to = document.getElementById('send-to').value.trim();
       const amount = Number(document.getElementById('send-amount').value);
