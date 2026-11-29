@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LiAura Wallet</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="auth-screen" class="auth-wrap">
+    <div class="auth-card">
+      <div class="brand-head">
+        <div class="logo-orb">LIA</div>
+        <div>
+          <h1>LiAura Wallet</h1>
+          <p class="muted">Mainnet Oficial • Privacidade e Soberania</p>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab active" data-auth="open">Abrir Carteira</button>
+        <button class="tab" data-auth="create">Criar Nova</button>
+        <button class="tab" data-auth="import">Importar Seed</button>
+      </div>
+
+      <div id="auth-open" class="auth-pane active">
+        <label>Carteira</label>
+        <select id="open-wallet-select"></select>
+        <label>Senha</label>
+        <input type="password" id="open-wallet-pass" placeholder="Digite sua senha">
+        <button id="btn-open-wallet" class="btn-primary">Desbloquear Carteira</button>
+      </div>
+
+      <div id="auth-create" class="auth-pane">
+        <label>Nome da carteira</label>
+        <input type="text" id="create-wallet-name" placeholder="ex.: minha-carteira">
+        <label>Senha forte</label>
+        <input type="password" id="create-wallet-pass" placeholder="Mínimo recomendado: 12 caracteres">
+        <button id="btn-create-wallet" class="btn-primary">Gerar Carteira Segura</button>
+
+        <div id="seed-backup-box" class="seed-box hidden">
+          <p class="gold-label">Frase de Recuperação (25 palavras) — Guarde offline!</p>
+          <div id="created-seed-text" class="seed-words"></div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="confirm-seed-backup">
+            <span>Confirmo que fiz backup seguro da minha frase de recuperação.</span>
+          </label>
+          <button id="btn-finish-create" class="btn-gold" disabled>Acessar Minha Carteira</button>
+        </div>
+      </div>
+
+      <div id="auth-import" class="auth-pane">
+        <label>Nome da carteira</label>
+        <input type="text" id="import-wallet-name" placeholder="ex.: recuperada">
+        <label>Frase de recuperação (25 palavras)</label>
+        <textarea id="import-wallet-seed" rows="3" placeholder="Cole as 25 palavras separadas por espaço"></textarea>
+        <label>Altura de restauração (opcional)</label>
+        <input type="number" id="import-wallet-height" value="0" min="0">
+        <label>Nova senha</label>
+        <input type="password" id="import-wallet-pass" placeholder="Senha local da carteira">
+        <button id="btn-import-wallet" class="btn-primary">Restaurar Carteira</button>
+      </div>
+
+      <div id="auth-error" class="error-banner hidden"></div>
+    </div>
+  </div>
+
+  <div id="app-screen" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand-side">
+        <div class="logo-orb small">LIA</div>
+        <div>
+          <strong>LiAura Coin</strong>
+          <span class="badge-mainnet">MAINNET</span>
+        </div>
+      </div>
+      <nav class="nav">
+        <button class="nav-btn active" data-view="home">Visão Geral</button>
+        <button class="nav-btn" data-view="receive">Receber</button>
+        <button class="nav-btn" data-view="send">Enviar</button>
+        <button class="nav-btn" data-view="settings">Configurações</button>
+      </nav>
+      <div class="node-pill">
+        <span id="node-dot" class="dot"></span>
+        <div>
+          <div id="node-status-text">Conectando...</div>
+          <small id="node-height-text" class="muted">Altura: --</small>
+        </div>
+      </div>
+      <button id="btn-lock-wallet" class="btn-ghost">Bloquear Carteira</button>
+    </aside>
+
+    <main class="content">
+      <section id="view-home" class="view active">
+        <div class="cards-grid">
+          <div class="card hero-card">
+            <span class="muted">Saldo Total</span>
+            <h2 id="bal-total">0.000000000000 LIA</h2>
+            <div class="sub-balances">
+              <span>Disponível: <strong id="bal-unlocked">0.000000000000 LIA</strong></span>
+              <span>Bloqueado: <strong id="bal-locked">0.000000000000 LIA</strong></span>
+            </div>
+            <p id="unlock-hint" class="muted hidden"></p>
+          </div>
+          <div class="card">
+            <span class="muted">Endereço Principal (Mainnet)</span>
+            <p id="home-address" class="mono addr-preview">--</p>
+            <button id="btn-copy-home-addr" class="btn-secondary">Copiar Endereço</button>
+          </div>
+        </div>
+
+        <div class="card mt-16">
+          <div class="row-between">
+            <h3>Histórico de Transações</h3>
+            <button id="btn-refresh-now" class="btn-secondary">Atualizar</button>
+          </div>
+          <div id="tx-list" class="tx-list muted">Nenhuma transação encontrada.</div>
+        </div>
+      </section>
+
+      <section id="view-receive" class="view">
+        <div class="card receive-card">
+          <h3>Receber LiAura Coin (LIA) — Mainnet</h3>
+          <p class="muted">Use este endereço apenas na rede oficial Mainnet da LiAura Coin.</p>
+          <div class="receive-grid mt-16">
+            <img id="receive-qr" alt="QR Code LiAura" class="qr-img">
+            <div>
+              <label>Endereço de Recebimento</label>
+              <p id="receive-address" class="mono addr-full">--</p>
+              <div class="btn-row">
+                <button id="btn-copy-receive" class="btn-primary">Copiar Endereço</button>
+                <button id="btn-new-subaddr" class="btn-secondary">Novo Subendereço</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-send" class="view">
+        <div class="card send-card">
+          <h3>Enviar LiAura Coin (LIA)</h3>
+          <label>Endereço de destino (Mainnet)</label>
+          <input type="text" id="send-address" placeholder="Rk...">
+          <label>Valor (LIA)</label>
+          <input type="text" id="send-amount" placeholder="0.00">
+          <div class="btn-row mt-16">
+            <button id="btn-estimate-fee" class="btn-secondary">Estimar Taxa</button>
+            <button id="btn-send-lia" class="btn-gold">Preparar Envio</button>
+          </div>
+          <div id="send-confirm-box" class="seed-box hidden">
+            <p id="send-confirm-text" class="gold-label"></p>
+            <div class="btn-row">
+              <button id="btn-confirm-send" class="btn-gold">Confirmar e Transmitir</button>
+              <button id="btn-cancel-send" class="btn-secondary">Cancelar</button>
+            </div>
+          </div>
+          <div id="send-feedback" class="mt-16"></div>
+        </div>
+      </section>
+
+      <section id="view-settings" class="view">
+        <div class="card">
+          <h3>Configurações e Diagnóstico</h3>
+          <label>Nó Daemon (host:porta)</label>
+          <div class="btn-row">
+            <input type="text" id="settings-node" value="127.0.0.1:19081">
+            <button id="btn-save-node" class="btn-primary">Conectar</button>
+          </div>
+          <div class="diag-box mt-16">
+            <p><strong>Aplicativo:</strong> LiAura Wallet v1.1.0</p>
+            <p><strong>Rede:</strong> Mainnet (P2P 19080 / RPC 19081)</p>
+            <p><strong>Diagnóstico:</strong> <span id="diag-info">--</span></p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="renderer.js"></script>
+</body>
+</html>

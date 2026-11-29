@@ -1,0 +1,18 @@
+{
+  "name": "liaura-wallet",
+  "version": "1.2.0",
+  "description": "LiAura Coin (LIA) Official Desktop Wallet",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test-integration.js"
+  },
+  "author": "LiAura Coin",
+  "license": "BSD-3-Clause",
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

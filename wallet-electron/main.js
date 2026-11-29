@@ -1,0 +1,182 @@
+const { app, BrowserWindow, ipcMain, Menu } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const QRCode = require('qrcode');
+const { WalletBackend } = require('./wallet-backend');
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+}
+
+const backend = new WalletBackend();
+let mainWindow = null;
+
+function liaToAtomicString(amountStr) {
+  const clean = String(amountStr).trim().replace(',', '.');
+  if (!/^\d+(\.\d{1,12})?$/.test(clean)) throw new Error('Valor inválido (máx. 12 casas decimais)');
+  const [whole, frac = ''] = clean.split('.');
+  const atomic = BigInt(whole) * 1000000000000n + BigInt(frac.padEnd(12, '0'));
+  if (atomic <= 0n) throw new Error('O valor deve ser maior que zero');
+  return atomic.toString();
+}
+
+function createWindow() {
+  Menu.setApplicationMenu(null);
+  mainWindow = new BrowserWindow({
+    width: 1240,
+    height: 820,
+    minWidth: 980,
+    minHeight: 660,
+    backgroundColor: '#0b0814',
+    title: 'LiAura Wallet',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file://')) e.preventDefault();
+  });
+  mainWindow.loadFile('index.html');
+}
+
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
+
+app.whenReady().then(async () => {
+  await backend.start();
+  createWindow();
+});
+
+app.on('window-all-closed', async () => {
+  await backend.stop();
+  app.quit();
+});
+
+ipcMain.handle('wallet:list', () => {
+  backend.ensureWalletDir();
+  return fs.readdirSync(backend.walletDir)
+    .filter((f) => f.endsWith('.keys'))
+    .map((f) => f.replace(/\.keys$/, ''));
+});
+
+ipcMain.handle('wallet:create', async (_e, { name, password }) => {
+  if (!name || typeof name !== 'string') throw new Error('Nome inválido');
+  await backend.rpc('create_wallet', { filename: name, password: String(password || ''), language: 'English' });
+  const addr = await backend.rpc('get_address', { account_index: 0 });
+  const seed = await backend.rpc('query_key', { key_type: 'mnemonic' });
+  return { address: addr.address, seed: seed.key };
+});
+
+ipcMain.handle('wallet:open', async (_e, { name, password }) => {
+  if (!name || typeof name !== 'string') throw new Error('Selecione uma carteira');
+  await backend.rpc('open_wallet', { filename: name, password: String(password || '') });
+  // Allow the UI to open immediately; refresh the wallet in the background.
+  setImmediate(() => backend.rpc('refresh').catch((err) => console.error('Wallet refresh failed:', err.message)));
+  return true;
+});
+
+ipcMain.handle('wallet:restore', async (_e, { name, seed, password, restoreHeight }) => {
+  if (!name || !seed) throw new Error('Informe nome e frase de recuperação');
+  await backend.rpc('restore_deterministic_wallet', {
+    filename: String(name),
+    seed: String(seed).trim(),
+    password: String(password || ''),
+    restore_height: Math.max(0, parseInt(restoreHeight || '0', 10) || 0),
+    language: 'English'
+  });
+  await backend.rpc('refresh');
+  return true;
+});
+
+ipcMain.handle('wallet:close', async () => {
+  await backend.rpc('close_wallet');
+  return true;
+});
+
+ipcMain.handle('wallet:status', async () => {
+  const [bal, addr, height, transfers, nodeInfo] = await Promise.all([
+    backend.rpc('get_balance', { account_index: 0 }),
+    backend.rpc('get_address', { account_index: 0 }),
+    backend.rpc('get_height'),
+    backend.rpc('get_transfers', { in: true, out: true, pending: true, pool: true }),
+    backend.daemonRpc('get_info').catch(() => null)
+  ]);
+  const allTx = [
+    ...(transfers.in || []),
+    ...(transfers.out || []),
+    ...(transfers.pending || []),
+    ...(transfers.pool || [])
+  ].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+
+  return {
+    balance: String(bal.balance ?? 0),
+    unlockedBalance: String(bal.unlocked_balance ?? 0),
+    blocksToUnlock: Number(bal.blocks_to_unlock || 0),
+    address: addr.address,
+    addresses: addr.addresses || [],
+    walletHeight: Number(height.height || 0),
+    nodeHeight: nodeInfo ? Number(nodeInfo.height) : null,
+    nodeSynced: nodeInfo ? Boolean(nodeInfo.synchronized) : false,
+    daemonAddress: backend.daemonAddress,
+    transfers: allTx.map((t) => ({
+      txid: t.txid,
+      type: t.type,
+      amount: String(t.amount ?? 0),
+      fee: String(t.fee ?? 0),
+      height: Number(t.height || 0),
+      confirmations: Number(t.confirmations || 0),
+      timestamp: Number(t.timestamp || 0),
+      locked: Boolean(t.locked)
+    }))
+  };
+});
+
+ipcMain.handle('wallet:subaddress', async (_e, { label }) => {
+  return backend.rpc('create_address', { account_index: 0, label: String(label || 'Subendereço') });
+});
+
+ipcMain.handle('wallet:estimateFee', async (_e, { address, amountLia }) => {
+  const amount = Number(liaToAtomicString(amountLia));
+  const res = await backend.rpc('transfer', {
+    destinations: [{ amount, address: String(address).trim() }],
+    do_not_relay: true,
+    get_tx_metadata: false
+  });
+  return { fee: String(res.fee ?? 0) };
+});
+
+ipcMain.handle('wallet:send', async (_e, { address, amountLia }) => {
+  const amount = Number(liaToAtomicString(amountLia));
+  const res = await backend.rpc('transfer', {
+    destinations: [{ amount, address: String(address).trim() }],
+    do_not_relay: false
+  });
+  return { txHash: res.tx_hash, fee: String(res.fee ?? 0) };
+});
+
+ipcMain.handle('node:set', async (_e, { daemonAddress }) => {
+  const addr = String(daemonAddress || '').trim();
+  if (!addr) throw new Error('Informe o endereço do nó');
+  await backend.restart(addr);
+  const info = await backend.daemonRpc('get_info').catch(() => null);
+  if (info && info.mainnet === false) {
+    throw new Error('Nó incompatível: a LiAura Wallet V1.2 aceita apenas nós da Mainnet.');
+  }
+  return true;
+});
+
+ipcMain.handle('node:info', async () => {
+  return backend.daemonRpc('get_info');
+});
+
+ipcMain.handle('util:qr', async (_e, { text }) => {
+  return QRCode.toDataURL(String(text), { width: 220, margin: 1, color: { dark: '#140c24', light: '#ffffff' } });
+});

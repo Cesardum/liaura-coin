@@ -1,0 +1,34 @@
+name: Build Windows Wallet
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies and electron-builder
+        working-directory: wallet-electron
+        run: |
+          npm install
+          npm install --save-dev electron-builder
+
+      - name: Build Windows Portable EXE
+        working-directory: wallet-electron
+        run: |
+          npx electron-builder --win portable --x64 --config.win.artifactName="liaura-wallet_1.2.0-https_win_x64.exe"
+
+      - name: Upload to Release v1.2.0
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload v1.2.0 "wallet-electron/dist/liaura-wallet_1.2.0-https_win_x64.exe" --clobber
