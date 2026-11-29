@@ -136,13 +136,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v40 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v41 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed, decodeAddress } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v40-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v41-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -451,17 +451,18 @@
         });
         const info = await infoR.json();
         const height = Number(info?.result?.height || 0);
+        window.__LIAURA_HEIGHT__ = height;
         document.getElementById('net-status').textContent = 'Sincronizado • Bloco #' + height;
 
         if (activeWallet.seed && typeof window.createLiauraSigner === 'function') {
           const keys = deriveWalletFromSeed(activeWallet.seed);
           const signer = await window.createLiauraSigner();
-          const stateKey = 'liaura_scan_state_v40_' + activeWallet.address + '_mainnet';
+          const stateKey = 'liaura_scan_state_v41_' + activeWallet.address + '_mainnet';
           let savedState = null;
           try { savedState = JSON.parse(localStorage.getItem(stateKey) || 'null'); } catch { savedState = null; }
           let startH = 0;
           let found = [];
-          if (savedState && savedState.schema === 40 && Number.isInteger(savedState.height) && savedState.height >= 0 && Array.isArray(savedState.utxos)) {
+          if (savedState && savedState.schema === 41 && Number.isInteger(savedState.height) && savedState.height >= 0 && Array.isArray(savedState.utxos)) {
             startH = savedState.height <= height ? savedState.height : 0;
             found = savedState.height <= height ? savedState.utxos : [];
           }
@@ -480,6 +481,7 @@
             const headers = hrJson?.result?.headers;
             if (!Array.isArray(headers)) { rpcFailed = true; break; }
             for (const hd of headers) {
+              if (hd.miner_tx_hash) txHashes.push(hd.miner_tx_hash);
               if (Number(hd.num_txes || 0) > 0) txBlocks.push(Number(hd.height));
             }
           }
@@ -540,6 +542,7 @@
                   found.push({
                     global_index: (entry.output_indices || [])[j] ?? j,
                     out_idx: j,
+                    is_coinbase: plainAmt > 0n,
                     amount: amtAtomic.toString(),
                     tx_pub_hex: txPubHex,
                     key_image: sc.key_image,
@@ -573,7 +576,7 @@
               ).join('');
             }
           if (!rpcFailed) {
-            localStorage.setItem(stateKey, JSON.stringify({ schema: 40, height, utxos: found }));
+            localStorage.setItem(stateKey, JSON.stringify({ schema: 41, height, utxos: found }));
             document.getElementById('net-status').textContent = 'Sincronizado • Bloco #' + height;
           }
         }
@@ -600,13 +603,18 @@
       if (!decrypted?.seed) return alert('Esta carteira é somente leitura (sem seed de 25 palavras).');
       const keys = deriveWalletFromSeed(decrypted.seed);
       const signer = await window.createLiauraSigner();
-      const atomic = Math.round(amount * 1e12);
-      const fee = 10000000000;
-      // 1. Verificar UTXOs reais não gastas via /is_key_image_spent
+      const atomicBig = BigInt(Math.round(amount * 1e4)) * 100000000n;
+      const feeBig = 10000000000n;
+      const atomic = Number(atomicBig);
+      const fee = Number(feeBig);
+      // 1. Verificar UTXOs reais não gastas e desbloqueadas via /is_key_image_spent
       if (!window.__LIAURA_UTXOS__ || !window.__LIAURA_UTXOS__.length) await window.syncWallet();
       const isHex64 = (v) => typeof v === 'string' && /^[0-9a-fA-F]{64}$/.test(v);
-      const rawUtxos = (window.__LIAURA_UTXOS__ || []).filter(u => Number(u.amount || 0) >= atomic + fee);
-      if (!rawUtxos.length) return alert('Nenhuma UTXO sincronizada com saldo suficiente.');
+      const nowSec = Math.floor(Date.now() / 1000);
+      const curH = Number(window.__LIAURA_HEIGHT__ || 0);
+      const isMature = (u) => (!curH || curH - Number(u.block_height || 0) >= 10) && (!u.unlock_time || (u.unlock_time < 500000000 ? (!curH || curH >= u.unlock_time) : nowSec >= u.unlock_time));
+      const rawUtxos = (window.__LIAURA_UTXOS__ || []).filter(u => isMature(u) && BigInt(u.amount || 0) >= atomicBig + feeBig);
+      if (!rawUtxos.length) return alert('Nenhuma UTXO desbloqueada com saldo suficiente (incl. taxa de 0.0100 LIA).');
       const utxos = rawUtxos.filter(u => isHex64(u.tx_pub_hex || u.tx_pub_key) && isHex64(u.key_image));
       if (!utxos.length) return alert('UTXO sem tx_pub_hex válido — envio bloqueado por segurança');
       if (!utxos.length) return alert('Nenhuma UTXO sincronizada com saldo suficiente.');
@@ -620,24 +628,34 @@
       const selected = utxos[idxUnspent];
       const realGlobalIdx = Number(selected.global_index);
       // 2. Buscar 15 decoys reais via /get_outs excluindo realGlobalIdx
-      const decoyIndices = [];
-      for (let i = 1; decoyIndices.length < 15; i++) {
-        if (i !== realGlobalIdx) decoyIndices.push({ amount: 0, index: i });
+      const outAmtCategory = selected.is_coinbase ? Number(selected.amount) : 0;
+      // 2. Buscar 15 decoys reais via /get_outs com amostragem aleatória segura (excluindo realGlobalIdx)
+      const maxPoolIdx = Math.max(16, realGlobalIdx - 15);
+      const picked = new Set();
+      const randBuf = new Uint32Array(1);
+      while (picked.size < 15) {
+        crypto.getRandomValues(randBuf);
+        const cand = 1 + (randBuf[0] % maxPoolIdx);
+        if (cand !== realGlobalIdx) picked.add(cand);
       }
+      const decoyIndices = Array.from(picked).map(index => ({ amount: outAmtCategory, index }));
       const outsRes = await fetch('https://node.serviupedidos.com.br/get_outs', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ outputs: decoyIndices, get_txid: false })
       });
       const outsData = await outsRes.json().catch(() => ({}));
       const decoys = (outsData.outs || []).slice(0, 15).map((o, i) => `${decoyIndices[i].index}:${o.key}:${o.mask}`).join(';');
-      const signed = JSON.parse((() => { const dest = decodeAddress(to); return signer.build_signed_tx(selected.tx_pub_hex || selected.tx_pub_key, Number(selected.out_idx || 0), keys.privateViewKey, keys.privateSpendKey, realGlobalIdx, Number(selected.amount), keys.publicViewKey, keys.publicSpendKey, dest.publicViewKey, dest.publicSpendKey, atomic, fee, decoys); })());
+      const signed = JSON.parse((() => { const dest = decodeAddress(to); return signer.build_signed_tx(selected.tx_pub_hex || selected.tx_pub_key, Number(selected.out_idx || 0), keys.privateViewKey, keys.privateSpendKey, realGlobalIdx, Number(selected.amount), keys.publicViewKey, keys.publicSpendKey, dest.publicViewKey, dest.publicSpendKey, atomic, fee, decoys, selected.is_coinbase ? 1 : 0); })());
       if (!signed.ok) return alert('Erro ao assinar no WASM: ' + (signed.error || 'desconhecido'));
       const txRes = await fetch('https://node.serviupedidos.com.br/sendrawtransaction', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tx_as_hex: signed.tx_as_hex })
       });
       const txData = await txRes.json();
-      if (txData.status !== 'OK') return alert('Daemon rejeitou: ' + (txData.reason || txData.status || 'erro'));
+      if (txData.status !== 'OK') {
+        const flags = ['double_spend','fee_too_low','invalid_input','invalid_output','too_big','overspend','not_relayed'].filter(k => txData[k]).join(', ');
+        return alert('Daemon rejeitou: ' + (txData.reason || txData.status || 'erro') + (flags ? ' [' + flags + ']' : ''));
+      }
       alert('Transação enviada! Hash: ' + signed.tx_hash);
       renderWallet();
     }

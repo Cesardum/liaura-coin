@@ -157,7 +157,8 @@ std::string build_signed_tx(
     std::string dest_spend_pub_hex,
     uint64_t out_amount,
     uint64_t fee_atomic,
-    std::string decoys_csv
+    std::string decoys_csv,
+    int is_coinbase
 ) {
   crypto::public_key source_tx_pub{}, in_pub{}, dest_pub{};
   crypto::secret_key sender_view_sec{}, sender_spend_sec{}, in_sec{}, in_scalar{};
@@ -191,7 +192,7 @@ std::string build_signed_tx(
   std::vector<RingMember> ring;
   rct::ctkey real_pk{};
   real_pk.dest = rct::pk2rct(in_pub);
-  rct::key real_input_mask = rct::genCommitmentMask(rct::sk2rct(in_scalar));
+  rct::key real_input_mask = is_coinbase ? rct::identity() : rct::genCommitmentMask(rct::sk2rct(in_scalar));
   real_pk.mask = rct::commit(in_amount, real_input_mask);
   ring.push_back({real_global_index, real_pk, true});
 
@@ -247,8 +248,9 @@ std::string build_signed_tx(
   crypto::generate_key_derivation(dest_view_pub, tx_sec, d0);
   crypto::derive_public_key(d0, 0, dest_pub, out_pk_0);
 
-  cryptonote::txout_to_key txout0{};
+  cryptonote::txout_to_tagged_key txout0{};
   txout0.key = out_pk_0;
+  crypto::derive_view_tag(d0, 0, txout0.view_tag);
   cryptonote::tx_out vout0{};
   vout0.amount = 0;
   vout0.target = txout0;
@@ -263,8 +265,9 @@ std::string build_signed_tx(
     crypto::key_derivation d1{};
     crypto::generate_key_derivation(sender_view_pub, tx_sec, d1);
     crypto::derive_public_key(d1, 1, sender_spend_pub, out_pk_1);
-    cryptonote::txout_to_key txout1{};
+    cryptonote::txout_to_tagged_key txout1{};
     txout1.key = out_pk_1;
+    crypto::derive_view_tag(d1, 1, txout1.view_tag);
     cryptonote::tx_out vout1{};
     vout1.amount = 0;
     vout1.target = txout1;
@@ -297,7 +300,7 @@ std::string build_signed_tx(
     amount_keys.push_back(rct::sk2rct(ak1));
   }
   rct::ctkeyV outSk;
-  rct::RCTConfig rct_config{rct::RangeProofPaddedBulletproof, 3};
+  rct::RCTConfig rct_config{rct::RangeProofPaddedBulletproof, 4};
   hw::core::device_default hwdev;
 
   try {
