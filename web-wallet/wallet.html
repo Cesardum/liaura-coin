@@ -122,11 +122,15 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v3 - AES-GCM</footer>
   </div>
 
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed } from '/crypto-liaura.bundle.js';
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
+      navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
+    }
 
     const WORDS = ['agua','alvorada','aurora','brisa','caminho','campo','canto','catedral','chave','cidade','claridade','colina','estrela','farol','floresta','fonte','forca','horizonte','ilha','jardim','lagoa','liberdade','lua','luz','mar','montanha','nuvem','onda','ouro','paz','pedra','planicie','ponte','porto','prata','raio','rio','rocha','semente','serra','sol','sonho','terra','trilha','vale','vento','vida','vitoria'];
     const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
