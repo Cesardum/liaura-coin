@@ -208,7 +208,17 @@ std::string build_signed_tx(
   rct::ctkeyM mixRing(1);
   for (const auto& m : ring) mixRing[0].push_back(m.pk);
 
-  rct::keyV amount_keys(destinations.size()); for (auto& k : amount_keys) k = rct::skGen();
+  rct::keyV amount_keys;
+  crypto::secret_key ak0{};
+  crypto::derivation_to_scalar(d0, 0, ak0);
+  amount_keys.push_back(rct::sk2rct(ak0));
+  if (change_amount > 0) {
+    crypto::key_derivation d1_ak{};
+    crypto::generate_key_derivation(sender_view_pub, tx_sec, d1_ak);
+    crypto::secret_key ak1{};
+    crypto::derivation_to_scalar(d1_ak, 1, ak1);
+    amount_keys.push_back(rct::sk2rct(ak1));
+  }
   rct::ctkeyV outSk;
   rct::RCTConfig rct_config{rct::RangeProofPaddedBulletproof, 3};
   hw::core::device_default hwdev;
