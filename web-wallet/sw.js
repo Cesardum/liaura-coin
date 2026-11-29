@@ -1,4 +1,4 @@
-const CACHE_NAME = 'liaura-wallet-v5-full-tx';
+const CACHE_NAME = 'liaura-wallet-v6-noncustodial';
 const CORE_ASSETS = ['/wallet', '/manifest.json', '/crypto-liaura.bundle.js'];
 
 self.addEventListener('install', (event) => {
