@@ -5,6 +5,9 @@
 #include <cstdio>
 #include "crypto/crypto.h"
 #include "crypto/hash.h"
+#include "ringct/rctSigs.h"
+#include "cryptonote_basic/cryptonote_basic.h"
+#include "cryptonote_basic/cryptonote_format_utils.h"
 
 using namespace emscripten;
 
@@ -67,11 +70,115 @@ std::string scan_outputs(
          ",\"key_image\":\"" + ki_hex + "\"}";
 }
 
+// Constrói e assina uma cryptonote::transaction v2 com rct::genRctSimple (CLSAG + Bulletproofs)
+std::string build_signed_tx(
+    std::string in_ephemeral_sec_hex,
+    std::string in_pub_hex,
+    uint64_t in_amount,
+    std::string dest_pub_spend_hex,
+    uint64_t out_amount,
+    uint64_t fee_atomic
+) {
+  crypto::secret_key in_sec{};
+  crypto::public_key in_pub{}, dest_pub{};
+  if (!hex_to_bytes(in_ephemeral_sec_hex, reinterpret_cast<uint8_t*>(&in_sec), 32) ||
+      !hex_to_bytes(in_pub_hex, reinterpret_cast<uint8_t*>(&in_pub), 32) ||
+      !hex_to_bytes(dest_pub_spend_hex, reinterpret_cast<uint8_t*>(&dest_pub), 32)) {
+    return "{\"ok\":false,\"error\":\"invalid_hex\"}";
+  }
+
+  cryptonote::transaction tx;
+  tx.version = 2;
+  tx.unlock_time = 0;
+
+  crypto::key_image ki{};
+  crypto::generate_key_image(in_pub, in_sec, ki);
+  cryptonote::txin_to_key txin{};
+  txin.amount = 0;
+  txin.k_image = ki;
+  txin.key_offsets.push_back(1);
+  tx.vin.push_back(txin);
+
+  cryptonote::txout_to_key txout{};
+  txout.key = dest_pub;
+  cryptonote::tx_out vout{};
+  vout.amount = 0;
+  vout.target = txout;
+  tx.vout.push_back(vout);
+
+  std::string pblob = cryptonote::t_serializable_object_to_blob(static_cast<const cryptonote::transaction_prefix&>(tx));
+  crypto::hash tx_prefix_hash{};
+  crypto::cn_fast_hash(pblob.data(), pblob.size(), tx_prefix_hash);
+
+  rct::keyV destinations;
+  destinations.push_back(rct::pk2rct(dest_pub));
+  std::vector<uint64_t> amounts{out_amount};
+
+  rct::ctkey in_sk{};
+  in_sk.dest = rct::sk2rct(in_sec);
+  in_sk.mask = rct::identity();
+  rct::ctkeyV inSk{in_sk};
+
+  rct::ctkey in_pk{};
+  in_pk.dest = rct::pk2rct(in_pub);
+  in_pk.mask = rct::commit(in_amount, rct::identity());
+  rct::ctkeyM mixRing(1);
+  mixRing[0].push_back(in_pk);
+
+  rct::keyV amount_keys{rct::skGen()};
+  rct::ctkeyV outSk;
+  rct::RCTConfig rct_config{rct::RangeProofPaddedBulletproof, 3};
+
+  try {
+  tx.rct_signatures = rct::genRctSimple(
+      rct::hash2rct(tx_prefix_hash),
+      inSk,
+      destinations,
+      std::vector<uint64_t>{in_amount},
+      amounts,
+      fee_atomic,
+      mixRing,
+      amount_keys,
+      std::vector<unsigned int>{0},
+      outSk,
+      rct_config,
+      hw::get_device("default")
+  );
+
+  std::string blob = cryptonote::tx_to_blob(tx);
+  crypto::hash tx_hash = cryptonote::get_transaction_hash(tx);
+  } catch (const std::exception& e) {
+    return std::string("{\"ok\":false,\"error\":\"") + e.what() + "\"}";
+  }
+  return std::string("{\"ok\":true,\"tx_as_hex\":\"") +
+         bytes_to_hex(reinterpret_cast<const uint8_t*>(blob.data()), blob.size()) +
+         "\",\"tx_hash\":\"" +
+         bytes_to_hex(reinterpret_cast<const uint8_t*>(&tx_hash), 32) + "\"}";
+}
+
 EMSCRIPTEN_BINDINGS(liaura_signer) {
   function("scan_outputs", &scan_outputs);
+  function("build_signed_tx", &build_signed_tx);
 }
 
 namespace epee {
   void mlocker::lock(void*, size_t) {}
   void mlocker::unlock(void*, size_t) {}
 }
+
+#include "easylogging++.h"
+INITIALIZE_EASYLOGGINGPP
+
+extern "C" int crypto_verify_32(const unsigned char *x, const unsigned char *y) {
+  unsigned int d = 0;
+  for (int i = 0; i < 32; ++i) d |= (x[i] ^ y[i]);
+  return (1 & ((d - 1) >> 8)) - 1;
+}
+
+extern "C" void sc_reduce32copy(unsigned char *sc, const unsigned char *in) {
+  std::memcpy(sc, in, 32);
+  sc_reduce32(sc);
+}
+namespace hw { namespace core {
+  void register_all(std::map<std::string, std::unique_ptr<hw::device>>&) {}
+}}
