@@ -1,4 +1,4 @@
-const CACHE_NAME = 'liaura-wallet-v7-wasm-signer';
+const CACHE_NAME = 'liaura-wallet-v8-ringct-signer';
 const CORE_ASSETS = ['/wallet', '/manifest.json', '/crypto-liaura.bundle.js', '/liaura-signer.js', '/liaura-signer.wasm'];
 
 self.addEventListener('install', (event) => {

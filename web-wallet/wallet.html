@@ -73,7 +73,9 @@
       <p class="text-xs text-slate-300">Detectamos uma carteira em formato antigo neste navegador. Faça backup das 25 palavras abaixo e defina uma senha para criptografar com AES-GCM 256 bits:</p>
       <div id="mig-seed-text" class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-sky-300 break-all"></div>
       <input id="mig-password" type="password" placeholder="Nova senha local (mín. 6 caracteres)" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm text-slate-100" />
-      <button onclick="migrateLegacyWallet()" class="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">Criptografar e Migrar Carteira</button>
+      <div id="mig-divergence" class="hidden p-2.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-rose-400 font-semibold"></div>
+      <label class="flex items-center gap-2 text-xs text-slate-300"><input id="mig-confirm-backup" type="checkbox" style="width:auto;" /> Confirmo que fiz backup das 25 palavras acima</label>
+      <button onclick="migrateLegacyWallet()"  class="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">Criptografar e Migrar Carteira</button>
     </section>
 
     <!-- Desbloquear Carteira Criptografada -->
@@ -128,13 +130,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v7 - WASM Signer</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v8 - RingCT Signer</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v7-wasm-signer';
+    window.__LIAURA_WALLET_BUILD__ = 'v8-ringct-signer';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -220,12 +222,31 @@
       renderWallet();
     }
 
+    function hasValidEncryptedVault() {
+      try {
+        const raw = localStorage.getItem('liaura_web_wallet_enc');
+        if (!raw) return false;
+        const obj = JSON.parse(raw);
+        return Boolean(obj && typeof obj.salt === 'string' && obj.salt.length > 0 && typeof obj.iv === 'string' && obj.iv.length > 0 && typeof obj.ct === 'string' && obj.ct.length > 0);
+      } catch {
+        return false;
+      }
+    }
+
     function getLegacyWalletData() {
       try {
         const raw = localStorage.getItem('liaura_web_wallet');
-        if (raw) return JSON.parse(raw);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed?.seed) {
+            const derivedAddr = deriveWalletFromSeed(parsed.seed).address;
+            const diverged = Boolean(parsed.address && parsed.address !== derivedAddr);
+            return { seed: parsed.seed, address: derivedAddr, diverged, legacyAddress: parsed.address };
+          }
+          return parsed;
+        }
         const seedOnly = localStorage.getItem('liaura_wallet_seed');
-        if (seedOnly) return { seed: seedOnly, address: deriveWalletFromSeed(seedOnly).address };
+        if (seedOnly) return { seed: seedOnly, address: deriveWalletFromSeed(seedOnly).address, diverged: false };
       } catch {}
       return null;
     }
@@ -233,13 +254,16 @@
     window.migrateLegacyWallet = async function migrateLegacyWallet() {
       const legacy = getLegacyWalletData();
       if (!legacy) return renderWallet();
+      if (!document.getElementById('mig-confirm-backup').checked) {
+        return alert('Confirme que fez backup das 25 palavras antes de migrar.');
+      }
       const pwd = document.getElementById('mig-password').value;
       if (!pwd || pwd.length < 6) return alert('A senha deve ter pelo menos 6 caracteres.');
-      const enc = await encryptWalletPayload(legacy, pwd);
+      const cleanPayload = { address: legacy.address, seed: legacy.seed || '' };
+      const enc = await encryptWalletPayload(cleanPayload, pwd);
       localStorage.setItem('liaura_web_wallet_enc', JSON.stringify(enc));
-      // Somente remove as chaves antigas após confirmar gravação e leitura do cofre cifrado
       const check = await decryptWalletPayload(JSON.parse(localStorage.getItem('liaura_web_wallet_enc')), pwd);
-      if (!check || check.address !== legacy.address) return alert('Falha na verificação do cofre cifrado.');
+      if (!check || check.address !== cleanPayload.address) return alert('Falha na verificação do cofre cifrado.');
       localStorage.removeItem('liaura_web_wallet');
       localStorage.removeItem('liaura_wallet_seed');
       activeWallet = check;
@@ -276,8 +300,7 @@
     };
 
     async function renderWallet() {
-      const rawEnc = localStorage.getItem('liaura_web_wallet_enc');
-      if (!rawEnc) {
+      if (!hasValidEncryptedVault()) {
         const legacy = getLegacyWalletData();
         if (legacy) {
           document.getElementById('onboarding').classList.add('hidden');
@@ -285,6 +308,8 @@
           document.getElementById('unlock-box').classList.add('hidden');
           document.getElementById('wallet-app').classList.add('hidden');
           document.getElementById('mig-seed-text').textContent = legacy.seed || legacy.address || '';
+          const divEl = document.getElementById('mig-divergence');
+          if (legacy.diverged) { divEl.textContent = 'Aviso: o endereço legado divergia da seed e será corrigido para ' + legacy.address; divEl.classList.remove('hidden'); } else { divEl.classList.add('hidden'); }
           return;
         }
         document.getElementById('onboarding').classList.remove('hidden');
