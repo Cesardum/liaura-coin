@@ -134,13 +134,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v22 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v23 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v22-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v23-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -445,7 +445,7 @@
         body: JSON.stringify({ outputs: decoyIndices, get_txid: false })
       });
       const outsData = await outsRes.json().catch(() => ({}));
-      const decoys = (outsData.outs || []).slice(0, 15).map((o, i) => `${i + 1}:${o.key}:${o.mask}`).join(';');
+      const decoys = (outsData.outs || []).slice(0, 15).map((o, i) => `${decoyIndices[i].index}:${o.key}:${o.mask}`).join(';');
       const signed = JSON.parse(signer.build_signed_tx(keys.privateSpendKey, keys.publicSpendKey, realGlobalIdx, atomic + fee, keys.publicViewKey, keys.publicSpendKey, keys.publicViewKey, keys.publicSpendKey, atomic, fee, decoys));
       if (!signed.ok) return alert('Erro ao assinar no WASM: ' + (signed.error || 'desconhecido'));
       const txRes = await fetch('https://node.serviupedidos.com.br/sendrawtransaction', {
