@@ -78,17 +78,25 @@ std::string scan_outputs(
 std::string build_signed_tx(
     std::string in_ephemeral_sec_hex,
     std::string in_pub_hex,
+    uint64_t real_global_index,
     uint64_t in_amount,
-    std::string dest_pub_spend_hex,
+    std::string sender_view_pub_hex,
+    std::string sender_spend_pub_hex,
+    std::string dest_view_pub_hex,
+    std::string dest_spend_pub_hex,
     uint64_t out_amount,
     uint64_t fee_atomic,
     std::string decoys_csv
 ) {
   crypto::secret_key in_sec{};
   crypto::public_key in_pub{}, dest_pub{};
+  crypto::public_key sender_view_pub{}, sender_spend_pub{}, dest_view_pub{};
   if (!hex_to_bytes(in_ephemeral_sec_hex, reinterpret_cast<uint8_t*>(&in_sec), 32) ||
       !hex_to_bytes(in_pub_hex, reinterpret_cast<uint8_t*>(&in_pub), 32) ||
-      !hex_to_bytes(dest_pub_spend_hex, reinterpret_cast<uint8_t*>(&dest_pub), 32)) {
+      !hex_to_bytes(sender_view_pub_hex, reinterpret_cast<uint8_t*>(&sender_view_pub), 32) ||
+      !hex_to_bytes(sender_spend_pub_hex, reinterpret_cast<uint8_t*>(&sender_spend_pub), 32) ||
+      !hex_to_bytes(dest_view_pub_hex, reinterpret_cast<uint8_t*>(&dest_view_pub), 32) ||
+      !hex_to_bytes(dest_spend_pub_hex, reinterpret_cast<uint8_t*>(&dest_pub), 32)) {
     return "{\"ok\":false,\"error\":\"invalid_hex\"}";
   }
 
@@ -107,7 +115,7 @@ std::string build_signed_tx(
   rct::ctkey real_pk{};
   real_pk.dest = rct::pk2rct(in_pub);
   real_pk.mask = rct::commit(in_amount, rct::identity());
-  ring.push_back({1000, real_pk, true});
+  ring.push_back({real_global_index, real_pk, true});
 
   size_t pos = 0;
   while (pos < decoys_csv.size()) {
@@ -158,7 +166,7 @@ std::string build_signed_tx(
 
   crypto::key_derivation d0{};
   crypto::public_key out_pk_0{};
-  crypto::generate_key_derivation(dest_pub, tx_sec, d0);
+  crypto::generate_key_derivation(dest_view_pub, tx_sec, d0);
   crypto::derive_public_key(d0, 0, dest_pub, out_pk_0);
 
   cryptonote::txout_to_key txout0{};
@@ -175,8 +183,8 @@ std::string build_signed_tx(
   crypto::public_key out_pk_1{};
   if (change_amount > 0) {
     crypto::key_derivation d1{};
-    crypto::generate_key_derivation(in_pub, tx_sec, d1);
-    crypto::derive_public_key(d1, 1, in_pub, out_pk_1);
+    crypto::generate_key_derivation(sender_view_pub, tx_sec, d1);
+    crypto::derive_public_key(d1, 1, sender_spend_pub, out_pk_1);
     cryptonote::txout_to_key txout1{};
     txout1.key = out_pk_1;
     cryptonote::tx_out vout1{};
