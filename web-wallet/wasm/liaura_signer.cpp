@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <cerrno>
+#include <cctype>
 #include <emscripten/bind.h>
 #include <string>
 #include <vector>
@@ -117,10 +119,14 @@ std::string build_signed_tx(
     size_t c2 = (c1 == std::string::npos) ? std::string::npos : item.find(':', c1 + 1);
     if (c1 == std::string::npos || c2 == std::string::npos) return "{\"ok\":false,\"error\":\"invalid_decoy_format\"}";
     std::string idx_str = item.substr(0, c1);
+    if (idx_str.empty() || !std::all_of(idx_str.begin(), idx_str.end(), [](unsigned char ch){ return std::isdigit(ch); })) {
+      return "{\"ok\":false,\"error\":\"non_numeric_decoy_index\"}";
+    }
+    errno = 0;
     char* endptr = nullptr;
     uint64_t gidx = std::strtoull(idx_str.c_str(), &endptr, 10);
-    if (idx_str.empty() || endptr != idx_str.c_str() + idx_str.size()) {
-      return "{\"ok\":false,\"error\":\"non_numeric_decoy_index\"}";
+    if (errno == ERANGE || endptr != idx_str.c_str() + idx_str.size()) {
+      return "{\"ok\":false,\"error\":\"decoy_index_overflow\"}";
     }
     for (const auto& rm : ring) {
       if (rm.idx == gidx) return "{\"ok\":false,\"error\":\"duplicate_global_index\"}";
@@ -150,20 +156,40 @@ std::string build_signed_tx(
   }
   tx.vin.push_back(txin);
 
-  cryptonote::txout_to_key txout{};
-  txout.key = dest_pub;
-  cryptonote::tx_out vout{};
-  vout.amount = 0;
-  vout.target = txout;
-  tx.vout.push_back(vout);
+  crypto::key_derivation d0{};
+  crypto::public_key out_pk_0{};
+  crypto::generate_key_derivation(dest_pub, tx_sec, d0);
+  crypto::derive_public_key(d0, 0, dest_pub, out_pk_0);
+
+  cryptonote::txout_to_key txout0{};
+  txout0.key = out_pk_0;
+  cryptonote::tx_out vout0{};
+  vout0.amount = 0;
+  vout0.target = txout0;
+  tx.vout.push_back(vout0);
+
+  uint64_t change_amount = (in_amount > out_amount + fee_atomic) ? (in_amount - out_amount - fee_atomic) : 0;
+  rct::keyV destinations{rct::pk2rct(out_pk_0)};
+  std::vector<uint64_t> amounts{out_amount};
+
+  crypto::public_key out_pk_1{};
+  if (change_amount > 0) {
+    crypto::key_derivation d1{};
+    crypto::generate_key_derivation(in_pub, tx_sec, d1);
+    crypto::derive_public_key(d1, 1, in_pub, out_pk_1);
+    cryptonote::txout_to_key txout1{};
+    txout1.key = out_pk_1;
+    cryptonote::tx_out vout1{};
+    vout1.amount = 0;
+    vout1.target = txout1;
+    tx.vout.push_back(vout1);
+    destinations.push_back(rct::pk2rct(out_pk_1));
+    amounts.push_back(change_amount);
+  }
 
   std::string pblob = cryptonote::t_serializable_object_to_blob(static_cast<const cryptonote::transaction_prefix&>(tx));
   crypto::hash tx_prefix_hash{};
   crypto::cn_fast_hash(pblob.data(), pblob.size(), tx_prefix_hash);
-
-  rct::keyV destinations;
-  destinations.push_back(rct::pk2rct(dest_pub));
-  std::vector<uint64_t> amounts{out_amount};
 
   rct::ctkey in_sk{};
   in_sk.dest = rct::sk2rct(in_sec);
@@ -173,7 +199,7 @@ std::string build_signed_tx(
   rct::ctkeyM mixRing(1);
   for (const auto& m : ring) mixRing[0].push_back(m.pk);
 
-  rct::keyV amount_keys{rct::skGen()};
+  rct::keyV amount_keys(destinations.size()); for (auto& k : amount_keys) k = rct::skGen();
   rct::ctkeyV outSk;
   rct::RCTConfig rct_config{rct::RangeProofPaddedBulletproof, 3};
   hw::core::device_default hwdev;
