@@ -136,13 +136,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v31 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v32 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed, decodeAddress } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v31-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v32-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -423,14 +423,14 @@
           const keys = deriveWalletFromSeed(activeWallet.seed);
           const signer = await window.createLiauraSigner();
           const ckKey = 'liaura_scan_h_' + activeWallet.address.slice(0, 16);
-          const startH = Math.max(0, Number(localStorage.getItem(ckKey) || Math.max(0, height - 200)));
+          const startH = Math.max(0, Number(localStorage.getItem(ckKey) || Math.max(0, height - 1000)));
           const txHashes = [];
-          for (let h = startH; h < height && txHashes.length < 100; h++) {
+          for (let h = startH; h < height; h++) {
             const bR = await fetch('https://node.serviupedidos.com.br/json_rpc', {
               method: 'POST', headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ jsonrpc: '2.0', id: '0', method: 'get_block', params: { height: h } })
             }).then(r => r.json()).catch(() => null);
-            const hashes = bR?.result?.tx_hashes || [];
+            const hashes = bR?.result?.tx_hashes || JSON.parse(bR?.result?.json || '{}')?.tx_hashes || [];
             if (bR?.result?.miner_tx_hash) txHashes.push(bR.result.miner_tx_hash);
             txHashes.push(...hashes);
           }
