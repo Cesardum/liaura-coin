@@ -134,13 +134,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v15 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v16 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v15-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v16-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -405,7 +405,40 @@
     }
 
     window.sendLia = async function sendLia() {
-      alert('Envio server-side desativado (Non-Custodial). Utilize a LiAura Wallet Desktop (v1.2.2) ou liaura-wallet-cli.');
+      const to = document.getElementById('send-to').value.trim();
+      const amount = Number(document.getElementById('send-amount').value);
+      if (!/^Rk[1-9A-HJ-NP-Za-km-z]{93,97}$/.test(to) || !(amount > 0)) {
+        return alert('Informe um endereço Rk... válido e valor maior que zero.');
+      }
+      const pwd = prompt('Confirme sua senha local para assinar no navegador (WASM):');
+      if (!pwd) return;
+      let decrypted;
+      try {
+        decrypted = await decryptWalletPayload(JSON.parse(localStorage.getItem('liaura_web_wallet_enc')), pwd);
+      } catch {
+        return alert('Senha incorreta.');
+      }
+      if (!decrypted?.seed) return alert('Esta carteira é somente leitura (sem seed de 25 palavras).');
+      const keys = deriveWalletFromSeed(decrypted.seed);
+      const signer = await window.createLiauraSigner();
+      const atomic = Math.round(amount * 1e12);
+      const fee = 10000000000;
+      const outsRes = await fetch('https://node.serviupedidos.com.br/get_outs', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ outputs: Array.from({ length: 15 }, (_, i) => ({ amount: 0, index: i + 1 })), get_txid: false })
+      });
+      const outsData = await outsRes.json().catch(() => ({}));
+      const decoys = (outsData.outs || []).slice(0, 15).map((o, i) => `${i + 1}:${o.key}:${o.mask}`).join(';');
+      const signed = JSON.parse(signer.build_signed_tx(keys.privateSpendKey, keys.publicSpendKey, atomic + fee, keys.publicSpendKey, atomic, fee, decoys));
+      if (!signed.ok) return alert('Erro ao assinar no WASM: ' + (signed.error || 'desconhecido'));
+      const txRes = await fetch('https://node.serviupedidos.com.br/sendrawtransaction', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tx_as_hex: signed.tx_as_hex })
+      });
+      const txData = await txRes.json();
+      if (txData.status !== 'OK') return alert('Daemon rejeitou: ' + (txData.reason || txData.status || 'erro'));
+      alert('Transação enviada! Hash: ' + signed.tx_hash);
+      renderWallet();
     }
 
     fetch('/api/wallet/status').then(r => r.json()).then(d => {

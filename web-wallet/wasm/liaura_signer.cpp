@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <emscripten/bind.h>
 #include <string>
 #include <vector>
@@ -99,10 +100,46 @@ std::string build_signed_tx(
 
   crypto::key_image ki{};
   crypto::generate_key_image(in_pub, in_sec, ki);
+  struct RingMember { uint64_t idx; rct::ctkey pk; bool is_real; };
+  std::vector<RingMember> ring;
+  rct::ctkey real_pk{};
+  real_pk.dest = rct::pk2rct(in_pub);
+  real_pk.mask = rct::commit(in_amount, rct::identity());
+  ring.push_back({1000, real_pk, true});
+
+  size_t pos = 0;
+  while (pos < decoys_csv.size()) {
+    size_t semi = decoys_csv.find(';', pos);
+    std::string item = (semi == std::string::npos) ? decoys_csv.substr(pos) : decoys_csv.substr(pos, semi - pos);
+    pos = (semi == std::string::npos) ? decoys_csv.size() : semi + 1;
+    if (item.empty()) continue;
+    size_t c1 = item.find(':');
+    size_t c2 = (c1 == std::string::npos) ? std::string::npos : item.find(':', c1 + 1);
+    if (c1 == std::string::npos || c2 == std::string::npos) return "{\"ok\":false,\"error\":\"invalid_decoy_format\"}";
+    uint64_t gidx = std::strtoull(item.substr(0, c1).c_str(), nullptr, 10);
+    std::string pk_h = item.substr(c1 + 1, c2 - c1 - 1);
+    std::string mk_h = item.substr(c2 + 1);
+    rct::ctkey dpk{};
+    if (!hex_to_bytes(pk_h, dpk.dest.bytes, 32) || !hex_to_bytes(mk_h, dpk.mask.bytes, 32)) {
+      return "{\"ok\":false,\"error\":\"invalid_decoy_hex\"}";
+    }
+    ring.push_back({gidx, dpk, false});
+  }
+  if (ring.size() != 16) {
+    return std::string("{\"ok\":false,\"error\":\"ring_size_must_be_16_got_") + std::to_string(ring.size()) + "\"}";
+  }
+  std::sort(ring.begin(), ring.end(), [](const RingMember& a, const RingMember& b) { return a.idx < b.idx; });
+
+  unsigned int real_output_idx = 0;
   cryptonote::txin_to_key txin{};
   txin.amount = 0;
   txin.k_image = ki;
-  txin.key_offsets.push_back(1);
+  uint64_t prev_idx = 0;
+  for (size_t i = 0; i < ring.size(); ++i) {
+    if (ring[i].is_real) real_output_idx = static_cast<unsigned int>(i);
+    txin.key_offsets.push_back(i == 0 ? ring[i].idx : (ring[i].idx - prev_idx));
+    prev_idx = ring[i].idx;
+  }
   tx.vin.push_back(txin);
 
   cryptonote::txout_to_key txout{};
@@ -125,11 +162,8 @@ std::string build_signed_tx(
   in_sk.mask = rct::identity();
   rct::ctkeyV inSk{in_sk};
 
-  rct::ctkey in_pk{};
-  in_pk.dest = rct::pk2rct(in_pub);
-  in_pk.mask = rct::commit(in_amount, rct::identity());
   rct::ctkeyM mixRing(1);
-  mixRing[0].push_back(in_pk);
+  for (const auto& m : ring) mixRing[0].push_back(m.pk);
 
   rct::keyV amount_keys{rct::skGen()};
   rct::ctkeyV outSk;
@@ -146,7 +180,7 @@ std::string build_signed_tx(
       fee_atomic,
       mixRing,
       amount_keys,
-      std::vector<unsigned int>{0},
+      std::vector<unsigned int>{real_output_idx},
       outSk,
       rct_config,
       hwdev
@@ -160,7 +194,8 @@ std::string build_signed_tx(
   std::string blob = cryptonote::t_serializable_object_to_blob(tx);
   crypto::hash tx_hash = cryptonote::get_transaction_hash(tx);
   bool rct_ok = !tx.rct_signatures.p.CLSAGs.empty() || !tx.rct_signatures.p.MGs.empty();
-  return std::string("{\"ok\":") + (rct_ok ? "true" : "false") + ",\"extra_len\":" + std::to_string(tx.extra.size()) + ",\"tx_as_hex\":\"" +
+  size_t clsag_s = tx.rct_signatures.p.CLSAGs.empty() ? 0 : tx.rct_signatures.p.CLSAGs[0].s.size();
+  return std::string("{\"ok\":") + (rct_ok ? "true" : "false") + ",\"ring_size\":" + std::to_string(txin.key_offsets.size()) + ",\"clsag_s\":" + std::to_string(clsag_s) + ",\"extra_len\":" + std::to_string(tx.extra.size()) + ",\"tx_as_hex\":\"" +
          bytes_to_hex(reinterpret_cast<const uint8_t*>(blob.data()), blob.size()) +
          "\",\"tx_hash\":\"" +
          bytes_to_hex(reinterpret_cast<const uint8_t*>(&tx_hash), 32) + "\"}";
