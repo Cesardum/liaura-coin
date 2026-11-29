@@ -116,7 +116,15 @@ std::string build_signed_tx(
     size_t c1 = item.find(':');
     size_t c2 = (c1 == std::string::npos) ? std::string::npos : item.find(':', c1 + 1);
     if (c1 == std::string::npos || c2 == std::string::npos) return "{\"ok\":false,\"error\":\"invalid_decoy_format\"}";
-    uint64_t gidx = std::strtoull(item.substr(0, c1).c_str(), nullptr, 10);
+    std::string idx_str = item.substr(0, c1);
+    char* endptr = nullptr;
+    uint64_t gidx = std::strtoull(idx_str.c_str(), &endptr, 10);
+    if (idx_str.empty() || endptr != idx_str.c_str() + idx_str.size()) {
+      return "{\"ok\":false,\"error\":\"non_numeric_decoy_index\"}";
+    }
+    for (const auto& rm : ring) {
+      if (rm.idx == gidx) return "{\"ok\":false,\"error\":\"duplicate_global_index\"}";
+    }
     std::string pk_h = item.substr(c1 + 1, c2 - c1 - 1);
     std::string mk_h = item.substr(c2 + 1);
     rct::ctkey dpk{};
