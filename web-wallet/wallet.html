@@ -136,13 +136,13 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v38 - Live Send</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v39 - Live Send</footer>
   </div>
 
   <script src="/liaura-signer.js"></script>
   <script type="module">
     import { generateNewWallet, deriveWalletFromSeed, decodeAddress } from '/crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v38-live-send';
+    window.__LIAURA_WALLET_BUILD__ = 'v39-live-send';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -456,12 +456,12 @@
         if (activeWallet.seed && typeof window.createLiauraSigner === 'function') {
           const keys = deriveWalletFromSeed(activeWallet.seed);
           const signer = await window.createLiauraSigner();
-          const stateKey = 'liaura_scan_state_v38_' + activeWallet.address + '_mainnet';
+          const stateKey = 'liaura_scan_state_v39_' + activeWallet.address + '_mainnet';
           let savedState = null;
           try { savedState = JSON.parse(localStorage.getItem(stateKey) || 'null'); } catch { savedState = null; }
           let startH = 0;
           let found = [];
-          if (savedState && savedState.schema === 38 && Number.isInteger(savedState.height) && savedState.height >= 0 && Array.isArray(savedState.utxos)) {
+          if (savedState && savedState.schema === 39 && Number.isInteger(savedState.height) && savedState.height >= 0 && Array.isArray(savedState.utxos)) {
             startH = savedState.height <= height ? savedState.height : 0;
             found = savedState.height <= height ? savedState.utxos : [];
           }
@@ -484,13 +484,18 @@
             txHashes.push(...hashes);
           }
           if (!rpcFailed && txHashes.length) {
-            const txRes = await fetch('https://node.serviupedidos.com.br/get_transactions', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ txs_hashes: txHashes.slice(0, 100), decode_as_json: true })
-            }).catch(() => null);
-            const txR = (txRes && txRes.ok) ? await txRes.json().catch(() => null) : null;
-            if (!txR) rpcFailed = true;
-            for (const entry of (txR?.txs || [])) {
+            const allTxs = [];
+            for (let i = 0; i < txHashes.length; i += 100) {
+              const batch = txHashes.slice(i, i + 100);
+              const txRes = await fetch('https://node.serviupedidos.com.br/get_transactions', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ txs_hashes: batch, decode_as_json: true })
+              }).catch(() => null);
+              const txR = (txRes && txRes.ok) ? await txRes.json().catch(() => null) : null;
+              if (!txR) { rpcFailed = true; break; }
+              if (Array.isArray(txR.txs)) allTxs.push(...txR.txs);
+            }
+            for (const entry of allTxs) {
               const parsed = JSON.parse(entry.as_json || '{}');
               const extra = parsed.extra || [];
               const txPubHex = extractTxPubHex(extra);
@@ -550,7 +555,7 @@
               ).join('');
             }
           if (!rpcFailed) {
-            localStorage.setItem(stateKey, JSON.stringify({ schema: 38, height, utxos: found }));
+            localStorage.setItem(stateKey, JSON.stringify({ schema: 39, height, utxos: found }));
             document.getElementById('net-status').textContent = 'Sincronizado • Bloco #' + height;
           }
         }
