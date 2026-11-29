@@ -15,7 +15,6 @@ function resolveWalletRpcBin() {
     process.resourcesPath ? path.join(process.resourcesPath, 'bin', binName) : null,
     path.join(__dirname, 'bin', binName),
     path.join(__dirname, '..', 'bin', binName),
-    path.join('/mnt/RASEC-PROJETOS/LIAURA-COIN/liaura-build-release-a/bin', binName),
   ].filter(Boolean);
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
