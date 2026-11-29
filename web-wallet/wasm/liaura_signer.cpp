@@ -78,7 +78,8 @@ std::string build_signed_tx(
     uint64_t in_amount,
     std::string dest_pub_spend_hex,
     uint64_t out_amount,
-    uint64_t fee_atomic
+    uint64_t fee_atomic,
+    std::string decoys_csv
 ) {
   crypto::secret_key in_sec{};
   crypto::public_key in_pub{}, dest_pub{};
@@ -91,6 +92,10 @@ std::string build_signed_tx(
   cryptonote::transaction tx;
   tx.version = 2;
   tx.unlock_time = 0;
+  crypto::secret_key tx_sec = rct::rct2sk(rct::skGen());
+  crypto::public_key tx_pub{};
+  crypto::secret_key_to_public_key(tx_sec, tx_pub);
+  cryptonote::add_tx_pub_key_to_extra(tx, tx_pub);
 
   crypto::key_image ki{};
   crypto::generate_key_image(in_pub, in_sec, ki);
@@ -153,9 +158,9 @@ std::string build_signed_tx(
     return std::string("{\"ok\":false,\"error\":\"") + e.what() + "\"}";
   }
   std::string blob = cryptonote::t_serializable_object_to_blob(tx);
-  crypto::hash tx_hash{};
-  crypto::cn_fast_hash(blob.data(), blob.size(), tx_hash);
-  return std::string("{\"ok\":true,\"tx_as_hex\":\"") +
+  crypto::hash tx_hash = cryptonote::get_transaction_hash(tx);
+  bool rct_ok = !tx.rct_signatures.p.CLSAGs.empty() || !tx.rct_signatures.p.MGs.empty();
+  return std::string("{\"ok\":") + (rct_ok ? "true" : "false") + ",\"extra_len\":" + std::to_string(tx.extra.size()) + ",\"tx_as_hex\":\"" +
          bytes_to_hex(reinterpret_cast<const uint8_t*>(blob.data()), blob.size()) +
          "\",\"tx_hash\":\"" +
          bytes_to_hex(reinterpret_cast<const uint8_t*>(&tx_hash), 32) + "\"}";
