@@ -512,12 +512,15 @@
               }
             }
             if (found.length) {
-              const spR = await fetch('https://node.serviupedidos.com.br/is_key_image_spent', {
+              const spRes = await fetch('https://node.serviupedidos.com.br/is_key_image_spent', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ key_images: found.map(u => u.key_image) })
-              }).then(r => r.json()).catch(() => ({}));
-              const statuses = spR.spent_status || [];
-              found.forEach((u, idx) => { u.spent = statuses[idx] === 1; });
+              });
+              if (!spRes.ok) throw new Error('is_key_image_spent HTTP ' + spRes.status);
+              const spR = await spRes.json();
+              const statuses = Array.isArray(spR.spent_status) ? spR.spent_status : [];
+              if (statuses.length !== found.length) throw new Error('is_key_image_spent length mismatch');
+              found.forEach((u, idx) => { u.spent = statuses[idx] !== 0; });
               window.__LIAURA_UTXOS__ = found.filter(u => !u.spent);
               const nowSec = Math.floor(Date.now() / 1000);
               const isUnlocked = (u) => (height - u.block_height >= 10) && (!u.unlock_time || (u.unlock_time < 500000000 ? height >= u.unlock_time : nowSec >= u.unlock_time));
