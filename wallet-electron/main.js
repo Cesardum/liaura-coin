@@ -1,8 +1,9 @@
-const { app, BrowserWindow, ipcMain, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const QRCode = require('qrcode');
-const { WalletBackend } = require('./wallet-backend');
+const { WalletBackend, parseDaemonEndpoint } = require('./wallet-backend');
+const { loadDaemonAddress, saveDaemonAddress } = require('./daemon-config');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -51,8 +52,14 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(async () => {
+  const directory = app.getPath('userData');
+  const daemonAddress = loadDaemonAddress(directory, (raw) => parseDaemonEndpoint(raw).url);
+  backend.configureDaemon(parseDaemonEndpoint(daemonAddress));
   await backend.start();
   createWindow();
+}).catch((err) => {
+  dialog.showErrorBox('LiAura Wallet não iniciou', err.message);
+  app.quit();
 });
 
 app.on('window-all-closed', async () => {
@@ -63,8 +70,8 @@ app.on('window-all-closed', async () => {
 ipcMain.handle('wallet:list', () => {
   backend.ensureWalletDir();
   return fs.readdirSync(backend.walletDir)
-    .filter((f) => f.endsWith('.keys'))
-    .map((f) => f.replace(/\.keys$/, ''));
+    .filter((f) => backend.wasmBackend ? f.endsWith('.liaura.json') : f.endsWith('.keys'))
+    .map((f) => f.replace(/(?:\.liaura\.json|\.keys)$/, ''));
 });
 
 ipcMain.handle('wallet:create', async (_e, { name, password }) => {
@@ -162,16 +169,11 @@ ipcMain.handle('wallet:send', async (_e, { address, amountLia }) => {
   return { txHash: res.tx_hash, fee: String(res.fee ?? 0) };
 });
 
-ipcMain.handle('node:set', async (_e, { daemonAddress }) => {
-  const addr = String(daemonAddress || '').trim();
-  if (!addr) throw new Error('Informe o endereço do nó');
-  await backend.restart(addr);
-  const info = await backend.daemonRpc('get_info').catch(() => null);
-  if (info && info.mainnet === false) {
-    throw new Error('Nó incompatível: a LiAura Wallet V1.2 aceita apenas nós da Mainnet.');
-  }
-  return true;
-});
+ipcMain.handle('node:get', () => backend.daemonAddress);
+
+ipcMain.handle('node:set', (_e, { daemonAddress }) =>
+  backend.setDaemon(daemonAddress, (address) => saveDaemonAddress(app.getPath('userData'), address)));
+
 
 ipcMain.handle('node:info', async () => {
   return backend.daemonRpc('get_info');

@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('liaura', {
   createSubaddress: (label) => ipcRenderer.invoke('wallet:subaddress', { label }),
   estimateFee: (address, amountLia) => ipcRenderer.invoke('wallet:estimateFee', { address, amountLia }),
   sendLia: (address, amountLia) => ipcRenderer.invoke('wallet:send', { address, amountLia }),
+  getNode: () => ipcRenderer.invoke('node:get'),
   setNode: (daemonAddress) => ipcRenderer.invoke('node:set', { daemonAddress }),
   getNodeInfo: () => ipcRenderer.invoke('node:info'),
   makeQr: (text) => ipcRenderer.invoke('util:qr', { text })

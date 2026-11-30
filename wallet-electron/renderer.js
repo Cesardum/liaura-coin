@@ -215,9 +215,37 @@ $('btn-confirm-send').addEventListener('click', async () => {
   }
 });
 
+async function loadNodeSettings() {
+  try {
+    $('settings-node').value = await window.liaura.getNode();
+    $('btn-save-node').disabled = false;
+  } catch {
+    $('settings-node-feedback').textContent = 'Não foi possível carregar o endereço do nó.';
+  }
+}
+
 $('btn-save-node').addEventListener('click', async () => {
-  await window.liaura.setNode($('settings-node').value.trim());
-  refreshDashboard();
+  const button = $('btn-save-node');
+  const feedback = $('settings-node-feedback');
+  button.disabled = true;
+  feedback.textContent = 'Verificando endereço…';
+  try {
+    const result = await window.liaura.setNode($('settings-node').value);
+    $('settings-node').value = result.daemonAddress;
+    feedback.textContent = result.reachable ? 'Nó salvo.' : 'Endereço salvo, mas o nó não respondeu.';
+    if (result.reopenedRequired) {
+      $('app-screen').classList.add('hidden');
+      $('auth-screen').classList.remove('hidden');
+      await loadWalletList();
+      showAuthError('Nó salvo. Abra a carteira novamente para sincronizar.');
+    } else {
+      await refreshDashboard();
+    }
+  } catch (error) {
+    feedback.textContent = `Não foi possível salvar: ${error.message}`;
+  } finally { button.disabled = false; }
 });
+
+loadNodeSettings();
 
 loadWalletList();

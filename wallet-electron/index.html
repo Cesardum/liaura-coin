@@ -162,10 +162,11 @@
       <section id="view-settings" class="view">
         <div class="card">
           <h3>Configurações e Diagnóstico</h3>
-          <label>Nó Daemon (host:porta)</label>
+          <p id="settings-node-feedback" role="status"></p>
+          <label for="settings-node">Endereço do nó</label>
           <div class="btn-row">
-            <input type="text" id="settings-node" value="127.0.0.1:19081">
-            <button id="btn-save-node" class="btn-primary">Conectar</button>
+            <input type="text" id="settings-node" autocomplete="off" spellcheck="false">
+            <button id="btn-save-node" disabled class="btn-primary">Conectar</button>
           </div>
           <div class="diag-box mt-16">
             <p><strong>Aplicativo:</strong> LiAura Wallet v1.1.0</p>
