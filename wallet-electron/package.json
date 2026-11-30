@@ -1,10 +1,11 @@
 {
   "name": "liaura-wallet",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "LiAura Coin (LIA) Official Desktop Wallet",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
+    "build:win": "electron-builder --win --x64",
     "test": "node test-integration.js"
   },
   "author": "LiAura Coin",
@@ -13,7 +14,8 @@
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
-    "electron": "^35.0.0"
+    "electron": "^35.0.0",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "com.liaura.wallet",
@@ -22,7 +24,9 @@
       {
         "from": "bin",
         "to": "bin",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ]
   }

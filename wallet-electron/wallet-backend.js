@@ -7,6 +7,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const dns = require('dns').promises;
+const { WasmWalletBackend } = require('./wasm-backend');
 
 function resolveWalletRpcBin() {
   if (process.env.LIAURA_WALLET_RPC_BIN) return process.env.LIAURA_WALLET_RPC_BIN;
@@ -174,11 +175,13 @@ class WalletBackend {
   }
 
   async start() {
-    if (this.proc) return;
-    if (!this.agent || this.agent.destroyed) {
-      this.agent = new http.Agent({ keepAlive: true });
-    }
+    if (this.proc || this.wasmBackend) return;
     this.ensureWalletDir();
+    if (!fs.existsSync(DEFAULT_WALLET_RPC)) {
+      this.wasmBackend = new WasmWalletBackend(this.walletDir, (m, p) => this.daemonRpc(m, p));
+      await this.wasmBackend.init();
+      return;
+    }
     this.port = await getFreePort();
     this.rpcPass = crypto.randomBytes(24).toString('hex');
     this.confPath = path.join(os.tmpdir(), `liaura-rpc-${process.pid}-${Date.now()}.conf`);
@@ -290,6 +293,9 @@ class WalletBackend {
   }
 
   async rpc(method, params = {}) {
+    if (this.wasmBackend) {
+      return this.wasmBackend.rpc(method, params);
+    }
     if (!this.port) throw new Error('Backend RPC não iniciado');
     const body = JSON.stringify({ jsonrpc: '2.0', id: '0', method, params });
     let res = await this._httpPost(this.port, body, this._buildDigestAuth());
