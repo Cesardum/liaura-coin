@@ -43,9 +43,9 @@ async function until(fn, desc) {
     server.listen(0,'127.0.0.1');
     await once(server, 'listening');
     const address = 'http://127.0.0.1:' + server.address().port;
-    const devTools = path.join(profile, 'DevToolsActivePort');
     const settingsFile = path.join(profile,'settings.json');
     async function start(systemLocale = 'en-US') {
+      const devTools = path.join(profile, "DevToolsActivePort");
       await fs.rm(devTools,{force:true});
       child = spawn(executable, [
         '--no-sandbox','--disable-gpu','--remote-debugging-port=0','--lang='+systemLocale,
