@@ -3,12 +3,14 @@ const path = require('path');
 const fs = require('fs');
 const QRCode = require('qrcode');
 const { WalletBackend, parseDaemonEndpoint } = require('./wallet-backend');
-const { loadDaemonAddress, saveDaemonAddress } = require('./daemon-config');
+const { loadSettings, saveSettings } = require('./daemon-config');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
+const { localeFor, t, errorKey } = require('./i18n');
+let settings;
 const backend = new WalletBackend();
 let mainWindow = null;
 
@@ -53,12 +55,13 @@ app.on('second-instance', () => {
 
 app.whenReady().then(async () => {
   const directory = app.getPath('userData');
-  const daemonAddress = loadDaemonAddress(directory, (raw) => parseDaemonEndpoint(raw).url);
-  backend.configureDaemon(parseDaemonEndpoint(daemonAddress));
+  settings = loadSettings(directory, (raw) => parseDaemonEndpoint(raw).url, localeFor(app.getLocale()));
+  backend.configureDaemon(parseDaemonEndpoint(settings.daemonAddress));
   await backend.start();
   createWindow();
 }).catch((err) => {
-  dialog.showErrorBox('LiAura Wallet não iniciou', err.message);
+  const locale = settings?.language ?? localeFor(app.getLocale());
+  dialog.showErrorBox(t(locale, 'startupError'), t(locale, errorKey(err)));
   app.quit();
 });
 
@@ -172,7 +175,20 @@ ipcMain.handle('wallet:send', async (_e, { address, amountLia }) => {
 ipcMain.handle('node:get', () => backend.daemonAddress);
 
 ipcMain.handle('node:set', (_e, { daemonAddress }) =>
-  backend.setDaemon(daemonAddress, (address) => saveDaemonAddress(app.getPath('userData'), address)));
+  backend.setDaemon(daemonAddress, (address) => updateSettings({ daemonAddress: address })));
+
+function updateSettings(delta) {
+  const next = { ...settings, ...delta };
+  saveSettings(app.getPath('userData'), next);
+  settings = next;
+  return settings;
+}
+
+ipcMain.handle('settings:get', () => ({...settings, appVersion: app.getVersion()}));
+ipcMain.handle('settings:language', (_e, language) => {
+  if (!['en', 'pt-BR'].includes(language)) throw new Error('Invalid language');
+  return updateSettings({language}).language;
+});
 
 
 ipcMain.handle('node:info', async () => {

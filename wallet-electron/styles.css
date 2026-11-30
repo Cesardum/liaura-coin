@@ -70,3 +70,13 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .receive-grid { display: grid; grid-template-columns: 220px 1fr; gap: 20px; align-items: start; }
 .qr-img { width: 220px; height: 220px; border-radius: 12px; background: #fff; padding: 6px; }
 .tx-item { display: flex; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+
+.language-control {
+  position: fixed; top: 10px; right: 16px; z-index: 5;
+  display: flex; gap: 8px; align-items: center; padding: 4px 8px;
+  border-radius: 8px; background: #140f22;
+}
+.language-control label, .language-control select { margin: 0; width: auto; }
+.language-control select { padding: 4px 8px; }
+.language-control [role="status"]:empty { display: none; }
+body { padding-top: 46px; }

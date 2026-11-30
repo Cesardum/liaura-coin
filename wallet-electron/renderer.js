@@ -1,16 +1,41 @@
 const $ = (id) => document.getElementById(id);
 let isSending = false;
+let language = LiauraI18n.localeFor(navigator.language);
+let lastStatus = null;
+const statusText = new Map();
+const tr = (key, args) => LiauraI18n.t(language, key, args);
+const failure = (error, fallback) => LiauraI18n.errorKey(error, fallback);
+const message = (id, key, args) => {
+  statusText.set(id, [key, args]);
+  $(id).textContent = key ? tr(key, typeof args === 'function' ? args() : args) : '';
+};
+
+function applyLanguage(next) {
+  language = next;
+  document.documentElement.lang = next;
+  $('app-language').value = next;
+  for (const [attr, target] of [['data-i18n','textContent'], ['data-i18n-placeholder','placeholder'], ['data-i18n-alt','alt']]) {
+    document.querySelectorAll('[' + attr + ']').forEach(el => {
+      if (target === 'textContent' && statusText.has(el.id)) return;
+      el[target] = tr(el.getAttribute(attr));
+    });
+  }
+  $('open-wallet-select').querySelector('option[value=""]')?.replaceChildren(tr('noWallet'));
+  if (lastStatus) renderStatus(lastStatus);
+  for (const [id, [key, args]] of statusText) message(id, key, args);
+}
+
 
 function fmtLia(atomicStr) {
   const val = BigInt(atomicStr || '0');
   const whole = val / 1000000000000n;
   const frac = (val % 1000000000000n).toString().padStart(12, '0');
-  return `${whole}.${frac} LIA`;
+  return `${whole}${language === 'pt-BR' ? ',' : '.'}${frac} LIA`;
 }
 
-function showAuthError(msg) {
+function showAuthError(key) {
+  message('auth-error', key);
   const el = $('auth-error');
-  el.textContent = msg;
   el.classList.remove('hidden');
 }
 
@@ -19,11 +44,11 @@ function clearAuthError() {
 }
 
 async function loadWalletList() {
-  const list = await window.liaura.listWallets();
-  const sel = $('open-wallet-select');
-  sel.innerHTML = list.length
-    ? list.map((w) => `<option value="${w}">${w}</option>`).join('')
-    : '<option value="">Nenhuma carteira encontrada</option>';
+  try {
+    const list = await window.liaura.listWallets();
+    $('open-wallet-select').replaceChildren(...(list.length
+      ? list.map(name => new Option(name, name)) : [new Option(tr('noWallet'), '')]));
+  } catch (error) { showAuthError(failure(error)); }
 }
 
 document.querySelectorAll('.tab').forEach((btn) => {
@@ -50,21 +75,20 @@ async function unlockSelectedWallet() {
   if (openingWallet) return;
   clearAuthError();
   const button = $('btn-open-wallet');
-  const originalLabel = button.textContent;
   openingWallet = true;
   button.disabled = true;
-  button.textContent = 'Abrindo carteira…';
+  message('btn-open-wallet', 'opening');
   try {
     const name = $('open-wallet-select').value;
-    if (!name) throw new Error('Selecione uma carteira');
+    if (!name) return showAuthError('selectWallet');
     await window.liaura.openWallet(name, $('open-wallet-pass').value);
     $('open-wallet-pass').value = '';
     enterApp();
-  } catch (e) { showAuthError(e.message); }
+  } catch (e) { showAuthError(failure(e,'passwordError')); }
   finally {
     openingWallet = false;
     button.disabled = false;
-    button.textContent = originalLabel;
+    message('btn-open-wallet', 'unlock');
   }
 }
 $('btn-open-wallet').addEventListener('click', unlockSelectedWallet);
@@ -80,11 +104,11 @@ $('btn-create-wallet').addEventListener('click', async () => {
   try {
     const name = $('create-wallet-name').value.trim();
     const pass = $('create-wallet-pass').value;
-    if (!name) throw new Error('Informe um nome para a carteira');
+    if (!name) return showAuthError('missingName');
     const res = await window.liaura.createWallet(name, pass);
     $('created-seed-text').textContent = res.seed;
     $('seed-backup-box').classList.remove('hidden');
-  } catch (e) { showAuthError(e.message); }
+  } catch (e) { showAuthError(failure(e)); }
 });
 
 $('confirm-seed-backup').addEventListener('change', (e) => {
@@ -107,58 +131,67 @@ $('btn-import-wallet').addEventListener('click', async () => {
       $('import-wallet-height').value
     );
     $('import-wallet-pass').value = '';
+    $('import-wallet-seed').value = '';
     enterApp();
-  } catch (e) { showAuthError(e.message); }
+  } catch (e) { showAuthError(failure(e,'seedError')); }
 });
 
 $('btn-lock-wallet').addEventListener('click', async () => {
   await window.liaura.closeWallet();
   $('app-screen').classList.add('hidden');
   $('auth-screen').classList.remove('hidden');
+  lastStatus = null;
   loadWalletList();
 });
+
+function renderStatus(st) {
+  const total = BigInt(st.balance || '0');
+  const unlocked = BigInt(st.unlockedBalance || '0');
+  const locked = total - unlocked;
+  $('bal-total').textContent = fmtLia(total.toString());
+  $('bal-unlocked').textContent = fmtLia(unlocked.toString());
+  $('bal-locked').textContent = fmtLia(locked.toString());
+  const hint = $('unlock-hint');
+  hint.classList.toggle('hidden', locked <= 0n || st.blocksToUnlock <= 0);
+  hint.textContent = tr('maturity', { blocks: st.blocksToUnlock });
+  $('home-address').textContent = st.address;
+  $('node-dot').classList.toggle('ok', st.nodeHeight !== null && st.nodeSynced);
+  $('node-status-text').textContent = tr(st.nodeHeight === null ? 'nodeOffline' : st.nodeSynced ? 'nodeConnected' : 'nodeSyncing');
+  $('node-height-text').textContent = tr('heightValue', {wallet: st.walletHeight, node: st.nodeHeight ?? '--'});
+  $('diag-info').textContent = tr('diagValue', {address:st.daemonAddress, height:st.nodeHeight ?? tr('unavailable')});
+  const types = new Map([['in','txIn'],['out','txOut'],['pending','txPending'],['pool','txPool'],['failed','txFailed']]);
+  if (!st.transfers.length) {
+    $('tx-list').textContent = tr('noHistory');
+    return;
+  }
+  $('tx-list').replaceChildren(...st.transfers.map(t => {
+    const item = document.createElement('div');
+    item.className = 'tx-item';
+    const summary = document.createElement('div');
+    const type = document.createElement('strong');
+    type.textContent = tr(types.get(t.type) ?? 'txOther');
+    const info = document.createElement('small');
+    info.className = 'mono muted';
+    const date = t.timestamp ? new Date(t.timestamp * 1000).toLocaleString(language) : '--';
+    info.textContent = t.txid + ' • ' + date;
+    summary.append(type, ' • ' + tr('txBlock', { height:t.height, count:t.confirmations }), document.createElement('br'), info);
+    const amount = document.createElement('strong');
+    amount.textContent = fmtLia(t.amount);
+    item.append(summary, amount);
+    return item;
+  }));
+}
 
 async function refreshDashboard() {
   try {
     const st = await window.liaura.getStatus();
-    const total = BigInt(st.balance || '0');
-    const unlocked = BigInt(st.unlockedBalance || '0');
-    const locked = total - unlocked;
-
-    $('bal-total').textContent = fmtLia(total.toString());
-    $('bal-unlocked').textContent = fmtLia(unlocked.toString());
-    $('bal-locked').textContent = fmtLia(locked.toString());
-
-    const hint = $('unlock-hint');
-    if (locked > 0n && st.blocksToUnlock > 0) {
-      hint.textContent = `Maturação de protocolo: faltam ${st.blocksToUnlock} blocos para desbloqueio.`;
-      hint.classList.remove('hidden');
-    } else {
-      hint.classList.add('hidden');
-    }
-
-    $('home-address').textContent = st.address;
+    lastStatus = st;
+    statusText.delete('node-status-text');
+    renderStatus(st);
     $('receive-address').textContent = st.address;
     $('receive-qr').src = await window.liaura.makeQr(st.address);
-    $('node-dot').classList.toggle('ok', st.nodeHeight !== null);
-    $('node-status-text').textContent = st.nodeHeight !== null ? 'Nó Conectado' : 'Nó Offline';
-    $('node-height-text').textContent = `Carteira ${st.walletHeight} / Nó ${st.nodeHeight ?? '--'}`;
-    $('diag-info').textContent = `${st.daemonAddress} (altura ${st.nodeHeight ?? 'indisponível'})`;
-
-    $('tx-list').innerHTML = st.transfers.length
-      ? st.transfers.map((t) => {
-          const dt = t.timestamp ? new Date(t.timestamp * 1000).toLocaleString('pt-BR') : '--';
-          return `<div class="tx-item">
-            <div>
-              <strong>${t.type.toUpperCase()}</strong> • Bloco ${t.height} (${t.confirmations} conf.)<br>
-              <small class="mono muted">${t.txid} • ${dt}</small>
-            </div>
-            <strong>${fmtLia(t.amount)}</strong>
-          </div>`;
-        }).join('')
-      : '<p class="muted">Nenhuma transação encontrada.</p>';
-  } catch (e) {
-    $('node-status-text').textContent = 'Erro de sincronização';
+  } catch {
+    message('node-status-text', 'syncError');
   }
 }
 
@@ -173,15 +206,18 @@ $('btn-copy-home-addr').addEventListener('click', () => navigator.clipboard.writ
 $('btn-copy-receive').addEventListener('click', () => navigator.clipboard.writeText($('receive-address').textContent));
 
 $('btn-new-subaddr').addEventListener('click', async () => {
-  const res = await window.liaura.createSubaddress('Subendereço');
-  $('receive-address').textContent = res.address;
-  $('receive-qr').src = await window.liaura.makeQr(res.address);
+  try {
+    const res = await window.liaura.createSubaddress(tr('subaddress'));
+    $('receive-address').textContent = res.address;
+    $('receive-qr').src = await window.liaura.makeQr(res.address);
+    message('receive-feedback',null);
+  } catch (e) { message('receive-feedback',failure(e)); }
 });
 
 $('btn-estimate-fee').addEventListener('click', async () => {
   try {
     const res = await window.liaura.estimateFee($('send-address').value, $('send-amount').value);
-    $('send-feedback').textContent = `Taxa estimada: ${fmtLia(res.fee)}`;
+    message('send-feedback','fee',()=>({fee:fmtLia(res.fee)}));
   } catch (e) { $('send-feedback').textContent = `Erro: ${e.message}`; }
 });
 
@@ -189,10 +225,10 @@ $('btn-send-lia').addEventListener('click', () => {
   const addr = $('send-address').value.trim();
   const amt = $('send-amount').value.trim();
   if (!addr || !amt) {
-    $('send-feedback').textContent = 'Informe endereço de destino e valor.';
+    message('send-feedback','sendRequired');
     return;
   }
-  $('send-confirm-text').textContent = `Confirmar envio de ${amt} LIA para ${addr.slice(0, 14)}...?`;
+  message('send-confirm-text','sendPrompt',{amount:amt,address:addr.slice(0,14)});
   $('send-confirm-box').classList.remove('hidden');
 });
 
@@ -206,46 +242,61 @@ $('btn-confirm-send').addEventListener('click', async () => {
   $('send-confirm-box').classList.add('hidden');
   try {
     const res = await window.liaura.sendLia($('send-address').value, $('send-amount').value);
-    $('send-feedback').textContent = `Enviado! TXID: ${res.txHash} (Taxa: ${fmtLia(res.fee)})`;
+    message('send-feedback','sent',()=>({hash:res.txHash,fee:fmtLia(res.fee)}));
     refreshDashboard();
   } catch (e) {
-    $('send-feedback').textContent = `Erro: ${e.message}`;
+    message('send-feedback','error',()=>({detail:tr(failure(e))}));
   } finally {
     isSending = false;
   }
 });
 
-async function loadNodeSettings() {
+async function initializeSettings() {
+  applyLanguage(language);
   try {
-    $('settings-node').value = await window.liaura.getNode();
+    const options = await window.liaura.getSettings();
+    applyLanguage(options.language);
+    $('settings-node').value = options.daemonAddress;
+    $('app-version').textContent = 'v' + options.appVersion;
     $('btn-save-node').disabled = false;
+    $('app-language').disabled = false;
   } catch {
-    $('settings-node-feedback').textContent = 'Não foi possível carregar o endereço do nó.';
+    message('settings-node-feedback', 'loadNodeFailed');
   }
 }
 
+$('app-language').addEventListener('change', async ({target}) => {
+  target.disabled = true;
+  message('language-feedback',null);
+  try {
+    applyLanguage(await window.liaura.setLanguage(target.value));
+  } catch {
+    target.value = language;
+    message('language-feedback','langSaveFailed');
+  } finally { target.disabled = false; }
+});
+
 $('btn-save-node').addEventListener('click', async () => {
   const button = $('btn-save-node');
-  const feedback = $('settings-node-feedback');
   button.disabled = true;
-  feedback.textContent = 'Verificando endereço…';
+  message('settings-node-feedback', 'checkingNode');
   try {
     const result = await window.liaura.setNode($('settings-node').value);
     $('settings-node').value = result.daemonAddress;
-    feedback.textContent = result.reachable ? 'Nó salvo.' : 'Endereço salvo, mas o nó não respondeu.';
+    message('settings-node-feedback', result.reachable ? 'nodeSaved' : 'nodeSavedOffline');
     if (result.reopenedRequired) {
       $('app-screen').classList.add('hidden');
       $('auth-screen').classList.remove('hidden');
+      lastStatus = null;
       await loadWalletList();
-      showAuthError('Nó salvo. Abra a carteira novamente para sincronizar.');
+      showAuthError('reopen');
     } else {
       await refreshDashboard();
     }
   } catch (error) {
-    feedback.textContent = `Não foi possível salvar: ${error.message}`;
+    message('settings-node-feedback','nodeSaveFailed',()=>({detail:tr(failure(error))}));
   } finally { button.disabled = false; }
 });
 
-loadNodeSettings();
-
+initializeSettings();
 loadWalletList();

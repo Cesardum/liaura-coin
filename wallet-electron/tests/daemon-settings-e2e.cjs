@@ -20,7 +20,7 @@ async function until(fn, desc) {
 
 (async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'liaura-settings-e2e-'));
-  const profile = path.join(home, 'profile');
+  let profile = path.join(home, 'profile');
   const artifact = process.argv[2] || path.resolve(__dirname, '..');
   const executable = process.env.ELECTRON_BINARY || require('electron');
   const calls = [];
@@ -45,12 +45,12 @@ async function until(fn, desc) {
     const address = 'http://127.0.0.1:' + server.address().port;
     const devTools = path.join(profile, 'DevToolsActivePort');
     const settingsFile = path.join(profile,'settings.json');
-    async function start() {
+    async function start(systemLocale = 'en-US') {
       await fs.rm(devTools,{force:true});
       child = spawn(executable, [
-        '--no-sandbox','--disable-gpu','--remote-debugging-port=0',
+        '--no-sandbox','--disable-gpu','--remote-debugging-port=0','--lang='+systemLocale,
         '--user-data-dir=' + profile, artifact
-      ],{ env:{...process.env,HOME:home,XDG_CONFIG_HOME:path.join(home,'config')}, stdio:['ignore','ignore','pipe'] });
+      ],{ env:{...process.env,HOME:home,LANG:systemLocale.replace('-','_')+'.UTF-8',LANGUAGE:systemLocale.replace('-','_'),LC_ALL:systemLocale.replace('-','_')+'.UTF-8',XDG_CONFIG_HOME:path.join(home,'config')}, stdio:['ignore','ignore','pipe'] });
       let logs = '';
       child.stderr.on('data', d => { logs += String(d); });
       const target = await until(async () => {
@@ -94,25 +94,50 @@ async function until(fn, desc) {
       await evalInWindow(`document.querySelector("#settings-node").value = ${JSON.stringify(value)}; document.querySelector("#btn-save-node").click(); true`);
       return until(()=>evalInWindow("!document.querySelector('#btn-save-node').disabled && document.querySelector('#settings-node-feedback').textContent"),'UI save confirmation');
     };
+    const selected = 'document.querySelector("#app-language").value';
+    const textOf = selector => 'document.querySelector('+JSON.stringify(selector)+').textContent.trim()';
+    async function select(evalInWindow, locale) {
+      await evalInWindow(`{let el=document.querySelector("#app-language");el.value=${JSON.stringify(locale)};el.dispatchEvent(new Event('change'));true}`);
+      await until(()=>evalInWindow(`!document.querySelector('#app-language').disabled && document.documentElement.lang === ${JSON.stringify(locale)}`),'language switch');
+    }
     let run = await start();
     assert.equal(await until(()=>run(input),'default in UI'),canonical);
     assert.equal(await run('window.liaura.getNode()'),canonical);
+    assert.equal(await run(selected),'en');
+    assert.equal(await run(textOf('[data-auth="open"]')),'Open Wallet');
+    assert.equal(await run(textOf('#app-version')),'v1.2.5');
     assert.equal(await run('window.liaura.getNodeInfo().then(i=>i.mainnet && i.synchronized)'), true);
     await assert.rejects(fs.stat(settingsFile),{code:'ENOENT'});
     await run('window.liaura.createWallet("temporary-e2e", "throwaway-only").then(() => true)');
+    await select(run,'pt-BR');
+    const read = async () => JSON.parse(await fs.readFile(settingsFile,'utf8'));
+    assert.deepEqual(await read(),{daemonAddress:canonical,language:'pt-BR'});
+    assert.equal(await run(textOf('[data-i18n="backupWarning"]')),'Frase de Recuperação (25 palavras) — Guarde offline!');
     assert.equal(await save(run,address+'///'),'Nó salvo.');
     assert.equal(await run(input),address);
-    assert.deepEqual(JSON.parse(await fs.readFile(settingsFile,'utf8')),{daemonAddress:address});
+    assert.deepEqual(await read(),{daemonAddress:address,language:'pt-BR'});
     await until(()=>calls.some(([p])=>p==='/get_transactions'),'WASM currently open wallet syncs on new node');
     const result = await run('window.liaura.getStatus().then(({daemonAddress,balance})=>({daemonAddress,balance}))');
     assert.deepEqual(result,{daemonAddress:address,balance:'0'});
     assert.match(await save(run,'ftp://example.com/foo'),/^Não foi possível salvar:/);
-    assert.equal(await run('window.liaura.getNode()'),address);
-    assert.equal(JSON.parse(await fs.readFile(settingsFile,'utf8')).daemonAddress,address);
+    await select(run,'en');
+    assert.match(await run(textOf('#settings-node-feedback')),/^Could not save: Invalid node URL/);
+    assert.equal(await run(textOf('[data-i18n="backupWarning"]')),'Recovery Phrase (25 words) — Store it offline!');
+    assert.equal(await run(textOf('[data-view="receive"]')),'Receive');
+    assert.equal(await run(textOf('#tx-list')),'No transactions found.');
+    assert.equal(await run(textOf('#node-status-text')),'Node connected');
+    assert.equal(await run('document.querySelector("#import-wallet-seed").placeholder'),'Paste the 25 words separated by spaces');
+    await run(`document.querySelector('#send-address').value='Rk-test-recipient'; document.querySelector('#send-amount').value='1'; document.querySelector('#btn-send-lia').click();true`);
+    assert.match(await run(textOf('#send-confirm-text')),/^Confirm sending 1 LIA/);
+    await select(run,'pt-BR');
+    assert.match(await run(textOf('#send-confirm-text')),/^Confirmar envio de 1 LIA/);
+    assert.deepEqual(await read(),{daemonAddress:address,language:'pt-BR'});
     await shut(run);
     calls.length = 0;
     run = await start();
     assert.equal(await until(()=>run(input),'saved value in UI'),address);
+    assert.equal(await run(selected),'pt-BR');
+    assert.equal(await run(textOf('[data-auth="open"]')),'Abrir Carteira');
     assert.equal(await run('window.liaura.getNode()'),address);
     assert.equal(calls.length,0);
     await run('window.liaura.openWallet("temporary-e2e","throwaway-only")');
@@ -120,7 +145,13 @@ async function until(fn, desc) {
     assert.ok(calls.every(([p])=>!p.includes('//')));
     assert.equal(await run('window.liaura.getStatus().then(s=>s.daemonAddress)'),address);
     await shut(run);
-    console.log('PASS Electron fresh default/public RPC, save via UI, invalid rejection, active WASM sync, clean exit/relaunch and first sync on persisted node.');
+    profile = path.join(home,'profile-portuguese');
+    run = await start('pt-BR');
+    assert.equal(await until(()=>run(input),'Portuguese clean profile'),canonical);
+    assert.equal(await run(selected),'pt-BR');
+    assert.equal(await run(textOf('[data-auth="open"]')),'Abrir Carteira');
+    await shut(run);
+    console.log('PASS Electron clean EN/PT OS detection, UI language and daemon persistence, settings preservation, active WASM sync and first sync after restart.');
   } finally {
     socket?.close();
     if (child) { child.kill(); await once(child,'exit').catch(()=>{}); }
