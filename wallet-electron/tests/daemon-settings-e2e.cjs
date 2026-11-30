@@ -33,8 +33,8 @@ async function until(fn, desc) {
     calls.push([req.url, body?.method ?? null]);
     res.setHeader('Content-Type', 'application/json');
     if (body?.method === 'get_info') res.end(JSON.stringify({result:{status:'OK',mainnet:true,height:1,synchronized:true,top_block_hash:hash}}));
-    else if (body?.method === 'get_block') res.end(JSON.stringify({result:{miner_tx_hash:hash}}));
-    else if (req.url === '/get_transactions') res.end(JSON.stringify({status:'OK', txs:[{as_json:'{"extra":[],"vout":[]}'}]}));
+    else if (body?.method === 'get_block_headers_range') res.end(JSON.stringify({result:{headers:[{height:0,hash,miner_tx_hash:hash,num_txes:0}]}}));
+    else if (req.url === '/get_transactions') res.end(JSON.stringify({status:'OK', txs:[{tx_hash:hash,block_height:0,as_json:'{"extra":[],"vout":[]}'}]}));
     else { res.statusCode = 404; res.end('{}'); }
   });
   let child;
@@ -105,7 +105,7 @@ async function until(fn, desc) {
     assert.equal(await run('window.liaura.getNode()'),canonical);
     assert.equal(await run(selected),'en');
     assert.equal(await run(textOf('[data-auth="open"]')),'Open Wallet');
-    assert.equal(await run(textOf('#app-version')),'v1.2.5');
+    assert.equal(await run(textOf('#app-version')),'v1.2.6');
     assert.equal(await run('window.liaura.getNodeInfo().then(i=>i.mainnet && i.synchronized)'), true);
     await assert.rejects(fs.stat(settingsFile),{code:'ENOENT'});
     await run('window.liaura.createWallet("temporary-e2e", "throwaway-only").then(() => true)');
@@ -126,6 +126,12 @@ async function until(fn, desc) {
     assert.equal(await run(textOf('[data-view="receive"]')),'Receive');
     assert.equal(await run(textOf('#tx-list')),'No transactions found.');
     assert.equal(await run(textOf('#node-status-text')),'Node connected');
+    await run(`document.querySelector('#send-amount').value='invalid'; document.querySelector('#btn-estimate-fee').click(); true`);
+    await until(()=>run(textOf('#send-feedback')), 'fee validation response');
+    assert.equal(await run(textOf('#send-feedback')), 'Error: Invalid amount (up to 12 decimal places)');
+    await select(run,'pt-BR');
+    assert.equal(await run(textOf('#send-feedback')), 'Erro: Valor inválido (máx. 12 casas decimais)');
+    await select(run,'en');
     assert.equal(await run('document.querySelector("#import-wallet-seed").placeholder'),'Paste the 25 words separated by spaces');
     await run(`document.querySelector('#send-address').value='Rk-test-recipient'; document.querySelector('#send-amount').value='1'; document.querySelector('#btn-send-lia').click();true`);
     assert.match(await run(textOf('#send-confirm-text')),/^Confirm sending 1 LIA/);

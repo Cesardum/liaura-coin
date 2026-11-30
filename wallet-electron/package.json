@@ -1,6 +1,6 @@
 {
   "name": "liaura-wallet",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "description": "LiAura Coin (LIA) Official Desktop Wallet",
   "main": "main.js",
   "scripts": {

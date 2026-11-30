@@ -1,9 +1,9 @@
-const CACHE_NAME = 'liaura-wallet-v41-live-send';
-const CORE_ASSETS = ['/wallet', '/manifest.json', '/crypto-liaura.bundle.js', '/liaura-signer.js', '/liaura-signer.wasm'];
+const CACHE_NAME = 'liaura-wallet-v43-resumable-sync';
+const CORE_ASSETS = ['/wallet', '/manifest.json', '/crypto-liaura.bundle.js', '/liaura-signer.js', '/liaura-signer.wasm', '/sync-core-v43.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS.map(url => new Request(url, { cache: 'reload' }))))
   );
   self.skipWaiting();
 });
@@ -23,17 +23,18 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || event.request.url.includes('/api/')) return;
   const url = new URL(event.request.url);
-  if (['/wallet', '/wallet.html', '/crypto-liaura.bundle.js', '/liaura-signer.js', '/liaura-signer.wasm'].includes(url.pathname)) {
+  if (['/wallet', '/wallet.html', '/crypto-liaura.bundle.js', '/liaura-signer.js', '/liaura-signer.wasm', '/sync-core-v43.js'].includes(url.pathname)) {
     event.respondWith(
       fetch(event.request)
         .then((res) => {
+          if (!res.ok) return res;
           const copy = res.clone();
           caches.open(CACHE_NAME).then((c) => c.put(event.request, copy));
           return res;
         })
-        .catch(() => caches.match(event.request))
+        .catch(() => caches.open(CACHE_NAME).then((cache) => cache.match(event.request)))
     );
     return;
   }
-  event.respondWith(fetch(event.request).catch(() => caches.match(event.request)));
+  event.respondWith(fetch(event.request).catch(() => caches.open(CACHE_NAME).then((cache) => cache.match(event.request))));
 });

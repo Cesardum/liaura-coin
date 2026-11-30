@@ -8,6 +8,7 @@ const os = require('os');
 const crypto = require('crypto');
 const dns = require('dns').promises;
 const { WasmWalletBackend } = require('./wasm-backend');
+const { httpError, readRetry, TIMEOUT } = require('./sync-core');
 const { DEFAULT_DAEMON_URL } = require('./daemon-config');
 
 function resolveWalletRpcBin() {
@@ -112,6 +113,7 @@ class WalletBackend {
     this.agent = new http.Agent({ keepAlive: true });
     this.proxyServer = null;
     this.proxyPort = null;
+    this.proxyAgent = new https.Agent({keepAlive:true});
   }
 
   configureDaemon(endpoint) {
@@ -161,7 +163,8 @@ class WalletBackend {
           lookup: (_h, opts, cb) => (opts && opts.all ? cb(null, [{ address: pinnedIp, family: pinnedFamily }]) : cb(null, pinnedIp, pinnedFamily)),
           rejectUnauthorized: true,
           headers: { 'Content-Type': req.headers['content-type'] || 'application/json', 'Content-Length': body.length },
-          timeout: 15000
+          agent: this.proxyAgent,
+          timeout: TIMEOUT
         }, (upRes) => {
           let respBytes = 0;
           res.writeHead(upRes.statusCode || 502, upRes.headers);
@@ -263,7 +266,7 @@ class WalletBackend {
     let restarted = false;
     try {
       // Permit saving an offline node, but reject a verified non-mainnet node.
-      const info = await this.daemonRpc('get_info', {}, next).catch(() => null);
+      const info = await this.daemonRpc('get_info', {}, next, false).catch(() => null);
       if (info?.mainnet === false) throw new Error('Nó incompatível: a carteira aceita apenas nós da mainnet.');
       if (this.walletOperations) throw new Error('A carteira está ocupada. Aguarde a operação terminar e salve novamente.');
       if (this.wasmBackend || next.url === previous.url) {
@@ -313,7 +316,7 @@ class WalletBackend {
       this.proxyServer = null;
       this.proxyPort = null;
     }
-    try { this.agent.destroy(); } catch {}
+    try { this.agent.destroy(); this.proxyAgent.destroy(); } catch {}
     if (this.confPath && fs.existsSync(this.confPath)) {
       try { fs.unlinkSync(this.confPath); } catch {}
       this.confPath = null;
@@ -376,38 +379,22 @@ class WalletBackend {
     return parsed.result || {};
   }
 
-  daemonRpc(method, params = {}, endpoint = this.endpoint) {
-    const { host, port, ssl } = endpoint;
-    const client = ssl ? https : http;
-    return new Promise((resolve, reject) => {
-      const body = JSON.stringify({ jsonrpc: '2.0', id: '0', method, params });
-      const req = client.request({
-        hostname: host,
-        port,
-        path: '/json_rpc',
-        method: 'POST',
-        rejectUnauthorized: true,
-        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
-        timeout: 8000
-      }, (res) => {
-        let data = '';
-        res.on('data', (chunk) => { data += chunk; });
-        res.on('end', () => {
-          try {
-            if (res.statusCode !== 200) throw new Error(`Daemon HTTP ${res.statusCode}`);
-            const parsed = JSON.parse(data);
-            if (parsed.error) reject(new Error(parsed.error.message || 'Erro Daemon RPC'));
-            else resolve(parsed.result || {});
-          } catch (e) {
-            reject(e);
-          }
-        });
+  async daemonRpc(method, params = {}, endpoint = this.endpoint, retry = true) {
+    const read = async () => {
+      const res = await fetch(endpoint.url + '/json_rpc', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({jsonrpc:'2.0',id:'0',method,params}),
+        signal:AbortSignal.timeout(retry ? TIMEOUT : 5000),
+        redirect:'error'
       });
-      req.on('error', reject);
-      req.on('timeout', () => { req.destroy(new Error('Timeout Daemon RPC')); });
-      req.write(body);
-      req.end();
-    });
+      if (!res.ok) { await res.body?.cancel(); throw httpError(res.status); }
+      const json=await res.json();
+      if (json.error || !json.result) throw new Error('Erro Daemon RPC');
+      return json.result;
+    };
+    return retry && ['get_info','get_block','get_block_header_by_height','get_block_headers_range','get_output_histogram'].includes(method)
+      ? readRetry(read) : read();
   }
 }
 

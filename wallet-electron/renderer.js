@@ -218,7 +218,9 @@ $('btn-estimate-fee').addEventListener('click', async () => {
   try {
     const res = await window.liaura.estimateFee($('send-address').value, $('send-amount').value);
     message('send-feedback','fee',()=>({fee:fmtLia(res.fee)}));
-  } catch (e) { $('send-feedback').textContent = `Erro: ${e.message}`; }
+  } catch (e) {
+    message('send-feedback','error',()=>({detail:tr(failure(e))}));
+  }
 });
 
 $('btn-send-lia').addEventListener('click', () => {
