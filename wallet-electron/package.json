@@ -1,6 +1,6 @@
 {
   "name": "liaura-wallet",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "LiAura Coin (LIA) Official Desktop Wallet",
   "main": "main.js",
   "scripts": {
@@ -20,14 +20,34 @@
   "build": {
     "appId": "com.liaura.wallet",
     "productName": "LiAura Wallet",
-    "extraResources": [
-      {
-        "from": "bin",
-        "to": "bin",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ]
+    "files": [
+      "**/*",
+      "!bin{,/**/*}",
+      "!dist{,/**/*}",
+      "!check-native-package.cjs"
+    ],
+    "beforePack": "./check-native-package.cjs",
+    "linux": {
+      "extraResources": [
+        {
+          "from": "bin",
+          "to": "bin",
+          "filter": [
+            "liaura-wallet-rpc"
+          ]
+        }
+      ]
+    },
+    "win": {
+      "extraResources": [
+        {
+          "from": "bin",
+          "to": "bin",
+          "filter": [
+            "liaura-wallet-rpc.exe"
+          ]
+        }
+      ]
+    }
   }
 }

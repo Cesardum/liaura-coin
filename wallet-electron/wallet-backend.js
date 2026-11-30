@@ -7,7 +7,6 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const dns = require('dns').promises;
-const { WasmWalletBackend } = require('./wasm-backend');
 
 function resolveWalletRpcBin() {
   if (process.env.LIAURA_WALLET_RPC_BIN) return process.env.LIAURA_WALLET_RPC_BIN;
@@ -20,7 +19,7 @@ function resolveWalletRpcBin() {
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
   }
-  return candidates[0];
+  return null;
 }
 
 const DEFAULT_WALLET_RPC = resolveWalletRpcBin();
@@ -175,13 +174,11 @@ class WalletBackend {
   }
 
   async start() {
-    if (this.proc || this.wasmBackend) return;
-    this.ensureWalletDir();
-    if (!fs.existsSync(DEFAULT_WALLET_RPC)) {
-      this.wasmBackend = new WasmWalletBackend(this.walletDir, (m, p) => this.daemonRpc(m, p));
-      await this.wasmBackend.init();
-      return;
+    if (this.proc) return;
+    if (!this.rpcBin || !fs.existsSync(this.rpcBin)) {
+      throw new Error('Motor nativo da LiAura não encontrado. Esta instalação não pode criar, restaurar nem operar carteiras. Use um pacote oficial com o motor compatível.');
     }
+    this.ensureWalletDir();
     this.port = await getFreePort();
     this.rpcPass = crypto.randomBytes(24).toString('hex');
     this.confPath = path.join(os.tmpdir(), `liaura-rpc-${process.pid}-${Date.now()}.conf`);
@@ -204,8 +201,19 @@ class WalletBackend {
         ...this.extraArgs
       ];
       this.proc = spawn(this.rpcBin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-      this.proc.on('exit', () => { this.proc = null; });
-      await this.waitReady();
+      const proc = this.proc;
+      const startup = new Promise((resolve, reject) => {
+        proc.on('error', (err) => {
+          if (this.proc === proc) this.proc = null;
+          reject(err);
+        });
+        proc.on('exit', (code, signal) => {
+          if (this.proc === proc) this.proc = null;
+          reject(new Error('Motor nativo encerrou: ' + (signal || code)));
+        });
+        this.waitReady().then(resolve, reject);
+      });
+      await startup;
     } catch (err) {
       await this.stop();
       throw err;
@@ -215,6 +223,7 @@ class WalletBackend {
   async waitReady(timeoutMs = 15000) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
+      if (!this.proc) throw new Error('Motor nativo não está em execução');
       try {
         await this.rpc('get_version');
         return;
@@ -293,9 +302,6 @@ class WalletBackend {
   }
 
   async rpc(method, params = {}) {
-    if (this.wasmBackend) {
-      return this.wasmBackend.rpc(method, params);
-    }
     if (!this.port) throw new Error('Backend RPC não iniciado');
     const body = JSON.stringify({ jsonrpc: '2.0', id: '0', method, params });
     let res = await this._httpPost(this.port, body, this._buildDigestAuth());
