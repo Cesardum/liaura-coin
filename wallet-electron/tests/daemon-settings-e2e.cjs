@@ -147,9 +147,10 @@ async function until(fn, desc) {
     assert.equal(await run('window.liaura.getNode()'),address);
     assert.equal(calls.length,0);
     await run('window.liaura.openWallet("temporary-e2e","throwaway-only")');
-    await until(()=>calls.some(([p])=>p==='/get_transactions'),'first WASM sync uses persisted node');
+    await until(()=>calls.some(([p,m])=>p==='/json_rpc' && m==='get_info'),'first WASM sync uses persisted node');
     assert.ok(calls.every(([p])=>!p.includes('//')));
     assert.equal(await run('window.liaura.getStatus().then(s=>s.daemonAddress)'),address);
+    assert.ok(!calls.some(([p])=>p==='/get_transactions'),'completed checkpoint was rescanned after restart');
     await shut(run);
     profile = path.join(home,'profile-portuguese');
     run = await start('pt-BR');
