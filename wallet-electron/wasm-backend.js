@@ -2,8 +2,6 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { pathToFileURL } = require('node:url');
-const { DEFAULT_DAEMON_URL } = require('./daemon-config');
-const { scan, readRetry, httpError, TIMEOUT } = require('./sync-core');
 const HEX64 = /^[0-9a-f]{64}$/i;
 const ATOMIC_LIMIT = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -11,18 +9,10 @@ class WasmWalletBackend {
   constructor(walletDir, daemonRpcFn, getDaemonBaseUrlFn) {
     this.walletDir = walletDir;
     this.daemonRpc = daemonRpcFn;
-    this.getDaemonBaseUrl = getDaemonBaseUrlFn || (() => DEFAULT_DAEMON_URL);
+    this.getDaemonBaseUrl = getDaemonBaseUrlFn || (() => 'https://node.serviupedidos.com.br');
     this.currentWallet = null;
     this.cryptoLib = null;
     this.signer = null;
-    this.cachedHeight = 0;
-    this.utxos = [];
-  }
-
-  resetDaemonCache() {
-    if (this.currentWallet) {
-      delete this.currentWallet.checkpoint;
-    }
     this.cachedHeight = 0;
     this.utxos = [];
   }
@@ -105,17 +95,15 @@ class WasmWalletBackend {
   }
 
   async _daemonPost(endpointPath, payload) {
-    const base = this.getDaemonBaseUrl().replace(/\/+$/, '');
-    const request = async () => {
-      const res = await fetch(`${base}${endpointPath}`, {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(payload), signal:AbortSignal.timeout(TIMEOUT), redirect:'error'
-      });
-      if (!res.ok) { await res.body?.cancel(); throw httpError(res.status); }
-      return res.json();
-    };
-    // Do not retry broadcast: a timeout does not imply that a TX was rejected.
-    return endpointPath==='/sendrawtransaction' ? request() : readRetry(request);
+    const base = this.getDaemonBaseUrl().replace(/\/$/, '');
+    const res = await fetch(`${base}${endpointPath}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) throw new Error(`Daemon ${endpointPath} HTTP ${res.status}`);
+    return res.json();
   }
 
   _isUnlocked(u) {
@@ -133,67 +121,61 @@ class WasmWalletBackend {
     try { return await wallet.sync; } finally { wallet.sync = null; }
   }
 
-  _loadCheckpoint(wallet) {
-    const file=wallet.file+'.sync';
-    let raw;
-    try { raw=fs.readFileSync(file,'utf8'); }
-    catch (error) { if (error.code==='ENOENT') return null; throw error; }
-    const saved=this._decryptWallet(JSON.parse(raw),wallet.password);
-    if (saved.schema!==1 || saved.address!==wallet.data.address) throw new Error('Invalid saved checkpoint');
-    return saved.state;
-  }
-
-  _saveCheckpoint(wallet,state) {
-    if (this.currentWallet!==wallet) throw new Error('A carteira mudou durante a sincronização');
-    const file=wallet.file+'.sync';
-    const tmp=file+'.'+crypto.randomUUID()+'.tmp';
-    try {
-      const fd=fs.openSync(tmp,'wx',0o600);
-      try {
-        fs.writeFileSync(fd,JSON.stringify(this._encryptWallet({schema:1,address:wallet.data.address,state},wallet.password)));
-        fs.fsyncSync(fd);
-      } finally { fs.closeSync(fd); }
-      fs.renameSync(tmp,file);
-    } finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
-  }
-
   async _scan(wallet) {
-    const assertActive=()=>{if (this.currentWallet!==wallet) throw new Error('A carteira mudou durante a sincronização');};
-    const info=await this.daemonRpc('get_info');
-    assertActive();
-    const {data}=wallet;
-    const cached=wallet.checkpoint ?? this._loadCheckpoint(wallet);
-    const result=await scan({
-      rpc:this.daemonRpc,post:this._daemonPost.bind(this),info,
-      minHeight:Math.max(0,Number(data.restoreHeight)||0),initial:cached,
-      save:state=>{this._saveCheckpoint(wallet,state);wallet.checkpoint=state;},
-      verifyActive:assertActive,
-      inspect:(row)=>{
-        const tx=JSON.parse(row.as_json);
-        const extra=tx.extra || [];
-        const idx=Array.isArray(extra)?extra.indexOf(1):-1;
-        const txPubHex=idx>=0?Buffer.from(extra.slice(idx+1,idx+33)).toString('hex'):'';
-        if (!HEX64.test(txPubHex)) return [];
-        const coinbase=tx.vin?.[0]?.gen!=null;
-        const found=[];
-        for (let j=0;j<(tx.vout||[]).length;j++) {
-          const out=tx.vout[j],key=out.target?.tagged_key?.key || out.target?.key || '';
-          if (!HEX64.test(key)) continue;
-          const ecdh=tx.rct_signatures?.ecdhInfo?.[j]?.amount || '';
-          const sc=JSON.parse(this.signer.scan_outputs_rct(txPubHex,key,j,data.privateViewKey,data.publicSpendKey,data.privateSpendKey,ecdh));
-          if (sc.ok!==true || !sc.mine) continue;
-          if (!coinbase && !sc.amount_ok) throw new Error('Não foi possível decodificar valor RingCT recebido');
-          const amount=BigInt(coinbase?out.amount:sc.decrypted_amount);
-          const globalIndex=row.output_indices?.[j];
-          if (!HEX64.test(sc.key_image || '') || !Number.isSafeInteger(globalIndex) || globalIndex<0) throw new Error('Metadados de saída recebida incompletos');
-          if (amount>0n) found.push({amount:amount.toString(),keyImage:sc.key_image,globalIndex,outputIndex:j,txPubHex,coinbase,height:row.block_height,unlockTime:Number(tx.unlock_time||0),txHash:row.tx_hash});
+    const info = await this.daemonRpc('get_info');
+    const height = Number(info.height);
+    if (!Number.isSafeInteger(height) || height < 1 || info.synchronized === false) throw new Error('Nó não sincronizado');
+    const tip = typeof info.top_block_hash === 'string' ? info.top_block_hash : '';
+    const cacheOk = tip && tip === wallet.tip && wallet.scannedHeight === height;
+    const {data} = wallet;
+    const start = Math.min(Math.max(0, Number(data.restoreHeight) || 0), height);
+    const found = cacheOk ? wallet.found : [];
+    if (!cacheOk) {
+      for (let base = start; base < height; base += 8) {
+        const blocks = await Promise.all(Array.from({length:Math.min(8, height-base)},(_,i)=>this.daemonRpc('get_block',{height:base+i})));
+        const hashes = blocks.flatMap(b => {
+          if (!HEX64.test(b.miner_tx_hash || '')) throw new Error('Cabeçalho sem transação de mineração');
+          return [b.miner_tx_hash, ...(b.tx_hashes || [])];
+        });
+        for (let offset = 0; offset < hashes.length; offset += 50) {
+          const batch = hashes.slice(offset, offset+50);
+          const response = await this._daemonPost('/get_transactions',{txs_hashes:batch,decode_as_json:true});
+          if (response.status !== 'OK' || !Array.isArray(response.txs) || response.txs.length !== batch.length) throw new Error('Resposta de transações incompleta');
+          for (const row of response.txs) {
+            const tx = JSON.parse(row.as_json);
+            const extra = tx.extra || [];
+            const idx = Array.isArray(extra) ? extra.indexOf(1) : -1;
+            const txPubHex = idx >= 0 ? Buffer.from(extra.slice(idx+1,idx+33)).toString('hex') : '';
+            if (!HEX64.test(txPubHex)) continue;
+            const coinbase = tx.vin?.[0]?.gen != null;
+            for (let j=0;j<(tx.vout || []).length;j++) {
+              const out=tx.vout[j], key=out.target?.tagged_key?.key || out.target?.key || '';
+              if (!HEX64.test(key)) continue;
+              const ecdh=tx.rct_signatures?.ecdhInfo?.[j]?.amount || '';
+              const sc=JSON.parse(this.signer.scan_outputs_rct(txPubHex,key,j,data.privateViewKey,data.publicSpendKey,data.privateSpendKey,ecdh));
+              if (sc.ok !== true || !sc.mine) continue;
+              if (!coinbase && !sc.amount_ok) throw new Error('Não foi possível decodificar valor RingCT recebido');
+              const amount = BigInt(coinbase ? out.amount : sc.decrypted_amount);
+              const globalIndex = row.output_indices?.[j];
+              if (!HEX64.test(sc.key_image || '') || !Number.isSafeInteger(globalIndex) || globalIndex < 0 || !Number.isSafeInteger(row.block_height)) throw new Error('Metadados de saída recebida incompletos');
+              if (amount > 0n) found.push({amount, keyImage:sc.key_image, globalIndex, outputIndex:j, txPubHex, coinbase, height:row.block_height, unlockTime:Number(tx.unlock_time || 0), txHash:row.tx_hash});
+            }
+          }
         }
-        return found;
       }
-    });
-    assertActive();
-    this.cachedHeight=result.height;
-    this.utxos=result.unspent.map(u=>({...u,amount:BigInt(u.amount)}));
+    }
+    const unspent = [];
+    for (let i=0;i<found.length;i+=100) {
+      const batch=found.slice(i,i+100);
+      const response=await this._daemonPost('/is_key_image_spent',{key_images:batch.map(o=>o.keyImage)});
+      if (response.status !== 'OK' || !Array.isArray(response.spent_status) || response.spent_status.length !== batch.length ||
+          response.spent_status.some(x=> ![0,1,2].includes(x))) throw new Error('Resposta de gasto inválida');
+      unspent.push(...batch.filter((_,j)=>response.spent_status[j]===0));
+    }
+    if (this.currentWallet !== wallet) throw new Error('A carteira mudou durante a sincronização');
+    wallet.tip=tip; wallet.scannedHeight=height; wallet.found=found;
+    this.cachedHeight=height;
+    this.utxos=unspent;
   }
 
   async _decoys(input) {
@@ -251,7 +233,6 @@ class WasmWalletBackend {
         fs.mkdirSync(this.walletDir, { recursive: true });
         fs.writeFileSync(file, JSON.stringify(this._encryptWallet(walletData, password), null, 2), {mode:0o600,flag:'wx'});
         this.utxos = [];
-        fs.rmSync(file+'.sync',{force:true});
         this.currentWallet = { file, password, data: walletData };
         return {};
       }
@@ -289,7 +270,6 @@ class WasmWalletBackend {
         fs.mkdirSync(this.walletDir, { recursive: true });
         fs.writeFileSync(file, JSON.stringify(this._encryptWallet(walletData, password), null, 2), {mode:0o600,flag:'wx'});
         this.utxos = [];
-        fs.rmSync(file+'.sync',{force:true});
         this.currentWallet = { file, password, data: walletData };
         return { address: derived.address, info: 'Carteira restaurada via motor WASM' };
       }

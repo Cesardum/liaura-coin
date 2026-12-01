@@ -2,15 +2,12 @@ const { app, BrowserWindow, ipcMain, Menu, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const QRCode = require('qrcode');
-const { WalletBackend, parseDaemonEndpoint } = require('./wallet-backend');
-const { loadSettings, saveSettings } = require('./daemon-config');
+const { WalletBackend } = require('./wallet-backend');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
-const { localeFor, t, errorKey } = require('./i18n');
-let settings;
 const backend = new WalletBackend();
 let mainWindow = null;
 
@@ -54,14 +51,10 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(async () => {
-  const directory = app.getPath('userData');
-  settings = loadSettings(directory, (raw) => parseDaemonEndpoint(raw).url, localeFor(app.getLocale()));
-  backend.configureDaemon(parseDaemonEndpoint(settings.daemonAddress));
   await backend.start();
   createWindow();
 }).catch((err) => {
-  const locale = settings?.language ?? localeFor(app.getLocale());
-  dialog.showErrorBox(t(locale, 'startupError'), t(locale, errorKey(err)));
+  dialog.showErrorBox('LiAura Wallet não iniciou', err.message);
   app.quit();
 });
 
@@ -172,24 +165,16 @@ ipcMain.handle('wallet:send', async (_e, { address, amountLia }) => {
   return { txHash: res.tx_hash, fee: String(res.fee ?? 0) };
 });
 
-ipcMain.handle('node:get', () => backend.daemonAddress);
-
-ipcMain.handle('node:set', (_e, { daemonAddress }) =>
-  backend.setDaemon(daemonAddress, (address) => updateSettings({ daemonAddress: address })));
-
-function updateSettings(delta) {
-  const next = { ...settings, ...delta };
-  saveSettings(app.getPath('userData'), next);
-  settings = next;
-  return settings;
-}
-
-ipcMain.handle('settings:get', () => ({...settings, appVersion: app.getVersion()}));
-ipcMain.handle('settings:language', (_e, language) => {
-  if (!['en', 'pt-BR'].includes(language)) throw new Error('Invalid language');
-  return updateSettings({language}).language;
+ipcMain.handle('node:set', async (_e, { daemonAddress }) => {
+  const addr = String(daemonAddress || '').trim();
+  if (!addr) throw new Error('Informe o endereço do nó');
+  await backend.restart(addr);
+  const info = await backend.daemonRpc('get_info').catch(() => null);
+  if (info && info.mainnet === false) {
+    throw new Error('Nó incompatível: a LiAura Wallet V1.2 aceita apenas nós da Mainnet.');
+  }
+  return true;
 });
-
 
 ipcMain.handle('node:info', async () => {
   return backend.daemonRpc('get_info');
