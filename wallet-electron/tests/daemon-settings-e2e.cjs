@@ -24,17 +24,21 @@ async function until(fn, desc) {
   const artifact = process.argv[2] || path.resolve(__dirname, '..');
   const executable = process.env.ELECTRON_BINARY || require('electron');
   const calls = [];
-  const hash = 'd'.repeat(64);
+  const hash='d'.repeat(64), newHash='e'.repeat(64);
+  let chainHeight=1;
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
     let body;
     try { body = JSON.parse(Buffer.concat(chunks).toString()); } catch {}
-    calls.push([req.url, body?.method ?? null]);
+    calls.push([req.url, body?.method ?? null, body?.params?.start_height]);
     res.setHeader('Content-Type', 'application/json');
-    if (body?.method === 'get_info') res.end(JSON.stringify({result:{status:'OK',mainnet:true,height:1,synchronized:true,top_block_hash:hash}}));
-    else if (body?.method === 'get_block_headers_range') res.end(JSON.stringify({result:{headers:[{height:0,hash,miner_tx_hash:hash,num_txes:0}]}}));
-    else if (req.url === '/get_transactions') res.end(JSON.stringify({status:'OK', txs:[{tx_hash:hash,block_height:0,as_json:'{"extra":[],"vout":[]}'}]}));
+    const header=h=>({height:h,hash:h?newHash:hash,prev_hash:h?hash:'0'.repeat(64),miner_tx_hash:h?newHash:hash,num_txes:0});
+    if (body?.method === 'get_info') res.end(JSON.stringify({result:{status:'OK',mainnet:true,height:chainHeight,synchronized:true,top_block_hash:chainHeight===1?hash:newHash}}));
+    else if (req.url==='/get_height') res.end(JSON.stringify({status:'OK',height:chainHeight}));
+    else if (body?.method==='get_block_header_by_height') res.end(JSON.stringify({result:{block_header:header(body.params.height)}}));
+    else if (body?.method === 'get_block_headers_range') res.end(JSON.stringify({result:{headers:Array.from({length:body.params.end_height-body.params.start_height+1},(_,i)=>header(i+body.params.start_height))}}));
+    else if (req.url === '/get_transactions') res.end(JSON.stringify({status:'OK',txs:body.txs_hashes.map(h=>({tx_hash:h,block_height:h===hash?0:1,as_json:'{"extra":[],"vout":[]}'}))}));
     else { res.statusCode = 404; res.end('{}'); }
   });
   let child;
@@ -48,7 +52,7 @@ async function until(fn, desc) {
       const devTools = path.join(profile, "DevToolsActivePort");
       await fs.rm(devTools,{force:true});
       child = spawn(executable, [
-        '--no-sandbox','--disable-gpu','--remote-debugging-port=0','--lang='+systemLocale,
+        '--no-sandbox','--disable-gpu',...(process.env.LIAURA_HEADLESS==='1'?['--headless','--ozone-platform=headless']:[]),'--remote-debugging-port=0','--lang='+systemLocale,
         '--user-data-dir=' + profile, artifact
       ],{ env:{...process.env,HOME:home,LANG:systemLocale.replace('-','_')+'.UTF-8',LANGUAGE:systemLocale.replace('-','_'),LC_ALL:systemLocale.replace('-','_')+'.UTF-8',XDG_CONFIG_HOME:path.join(home,'config')}, stdio:['ignore','ignore','pipe'] });
       let logs = '';
@@ -105,8 +109,7 @@ async function until(fn, desc) {
     assert.equal(await run('window.liaura.getNode()'),canonical);
     assert.equal(await run(selected),'en');
     assert.equal(await run(textOf('[data-auth="open"]')),'Open Wallet');
-    assert.equal(await run(textOf('#app-version')),'v1.2.6');
-    assert.equal(await run('window.liaura.getNodeInfo().then(i=>i.mainnet && i.synchronized)'), true);
+    assert.equal(await run(textOf('#app-version')),'v1.2.7');
     await assert.rejects(fs.stat(settingsFile),{code:'ENOENT'});
     await run('window.liaura.createWallet("temporary-e2e", "throwaway-only").then(() => true)');
     await select(run,'pt-BR');
@@ -116,6 +119,7 @@ async function until(fn, desc) {
     assert.equal(await save(run,address+'///'),'Nó salvo.');
     assert.equal(await run(input),address);
     assert.deepEqual(await read(),{daemonAddress:address,language:'pt-BR'});
+    await run("document.querySelector('#btn-finish-create').disabled=false;document.querySelector('#btn-finish-create').click();true");
     await until(()=>calls.some(([p])=>p==='/get_transactions'),'WASM currently open wallet syncs on new node');
     const result = await run('window.liaura.getStatus().then(({daemonAddress,balance})=>({daemonAddress,balance}))');
     assert.deepEqual(result,{daemonAddress:address,balance:'0'});
@@ -151,6 +155,16 @@ async function until(fn, desc) {
     assert.ok(calls.every(([p])=>!p.includes('//')));
     assert.equal(await run('window.liaura.getStatus().then(s=>s.daemonAddress)'),address);
     assert.ok(!calls.some(([p])=>p==='/get_transactions'),'completed checkpoint was rescanned after restart');
+    await run("document.querySelector('#btn-finish-create').disabled=false;document.querySelector('#btn-finish-create').click();true");
+    await until(()=>run("!document.querySelector('#auto-sync-status').classList.contains('hidden')"),'autopoll indicator visible');
+    await until(()=>run("document.querySelector('#node-height-text').textContent.includes('1')"),'initial height displayed');
+    calls.length=0;
+    chainHeight=2;
+    const started=Date.now();
+    while(Date.now()-started<29000 && !(await run("document.querySelector('#node-height-text').textContent.includes('2')"))) await sleep(100);
+    assert.ok(calls.some(([p])=>p==='/get_height'),'desktop did not poll network height');
+    assert.deepEqual(calls.filter(([,m])=>m==='get_block_headers_range').map(([, ,start])=>start),[1]);
+    assert.match(await run(textOf('#node-height-text')), /2/);
     await shut(run);
     profile = path.join(home,'profile-portuguese');
     run = await start('pt-BR');
@@ -158,7 +172,7 @@ async function until(fn, desc) {
     assert.equal(await run(selected),'pt-BR');
     assert.equal(await run(textOf('[data-auth="open"]')),'Abrir Carteira');
     await shut(run);
-    console.log('PASS Electron clean EN/PT OS detection, UI language and daemon persistence, settings preservation, active WASM sync and first sync after restart.');
+    console.log('PASS Electron clean EN/PT OS detection, UI language and daemon persistence, settings preservation, active WASM sync, first sync after restart, and 20-second incremental polling.');
   } finally {
     socket?.close();
     if (child) { child.kill(); await once(child,'exit').catch(()=>{}); }

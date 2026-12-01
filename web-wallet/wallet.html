@@ -104,6 +104,7 @@
         </div>
       </div>
 
+      <p id="auto-sync-status" class="hidden text-[11px] text-slate-400">Monitoramento automático ativo (20 s)</p>
       <!-- Abas -->
       <div class="grid grid-cols-3 gap-2">
         <button onclick="showTab('receive')" id="tab-receive" class="tab-btn active py-2 rounded-xl bg-sky-500/20 border border-sky-500/40 text-sky-300 text-xs font-bold">Receber LIA</button>
@@ -114,6 +115,8 @@
       <!-- Receber -->
       <div id="panel-receive" class="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 text-center space-y-3">
         <img id="qr-receive" class="mx-auto rounded-xl bg-white p-2" width="170" height="170" alt="QR Code LIA" />
+        <label for="receive-selector" id="receive-selector-label" class="hidden block text-xs text-slate-400">Endereço de recebimento</label>
+        <select id="receive-selector" class="hidden w-full rounded-lg bg-slate-950 border border-slate-700 p-2 text-xs"></select>
         <div id="pub-address" class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-[11px] font-mono break-all text-sky-300"></div>
         <button onclick="copyAddress()" class="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm">Copiar Endereço LIA</button>
       </div>
@@ -121,13 +124,13 @@
       <!-- Enviar (100% client-side WASM) -->
       <div id="panel-send" class="hidden rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-3">
         <div class="flex justify-between items-center">
-          <label class="text-xs text-slate-400">Endereço Destino (Rk...)</label>
+          <label class="text-xs text-slate-400">Endereço de destino</label>
           <button onclick="startQrScan()" class="text-xs px-2.5 py-1 rounded bg-slate-800 text-sky-300 font-semibold">Ler QR Câmera</button>
         </div>
         <video id="qr-video" class="hidden w-full rounded-xl border border-slate-700" playsinline></video>
-        <input id="send-to" placeholder="Rks2Wu..." class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs font-mono" />
+        <input id="send-to" placeholder="Endereço principal ou subendereço" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs font-mono" />
         <label class="text-xs text-slate-400 block">Valor em LIA</label>
-        <input id="send-amount" type="number" step="0.0001" min="0" placeholder="0.00" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm" />
+        <input id="send-amount" type="number" step="0.000000000001" min="0" placeholder="0.00" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm" />
         <button onclick="sendLia()" class="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">Confirmar Envio (WASM)</button>
       </div>
 
@@ -136,13 +139,14 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">Build Hardened v44 - Subaddress &amp; Resumable Sync</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">LiAura Wallet v1.2.7 · Web v45</footer>
   </div>
 
-  <script src="/liaura-signer.js?v=v44"></script>
+  <script src="/v45-liaura-signer.js"></script>
+  <script src="/v45-sync-core-v43.js"></script>
   <script type="module">
-    import { generateNewWallet, deriveWalletFromSeed, decodeAddress } from '/crypto-liaura.bundle.js?v=v44';
-    window.__LIAURA_WALLET_BUILD__ = 'v44-subaddress';
+    import { generateNewWallet, deriveWalletFromSeed, decodeAddress, encodeSubaddress, walletQr } from '/v45-crypto-liaura.bundle.js';
+    window.__LIAURA_WALLET_BUILD__ = 'v45-verified-subaddresses';
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
@@ -153,6 +157,7 @@
     let pendingWallet = null;
 
     let activeWallet = null;
+    let pollingWallet = null;
 
     async function deriveAesKey(password, salt) {
       const enc = new TextEncoder();
@@ -320,13 +325,21 @@
     };
 
     window.lockWallet = function lockWallet() {
+      pollingWallet?.autoSync?.stop();
+      pollingWallet=null;
       activeWallet = null;
+      window.__LIAURA_UTXOS__=[];
+      window.__LIAURA_HEIGHT__=0;
       renderWallet();
     };
 
     window.resetStoredWallet = function resetStoredWallet() {
       if (!confirm('Apagar a carteira criptografada deste navegador? Certifique-se de ter sua seed de 25 palavras salva.')) return;
+      pollingWallet?.autoSync?.stop();
+      pollingWallet=null;
       activeWallet = null;
+      window.__LIAURA_UTXOS__=[];
+      window.__LIAURA_HEIGHT__=0;
       localStorage.removeItem('liaura_web_wallet_enc');
       renderWallet();
     };
@@ -362,24 +375,78 @@
       document.getElementById('onboarding').classList.add('hidden');
       document.getElementById('unlock-box').classList.add('hidden');
       document.getElementById('wallet-app').classList.remove('hidden');
-      document.getElementById('pub-address').textContent = w.address;
-      document.getElementById('qr-receive').src = 'https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=' + encodeURIComponent(w.address);
-
+      document.getElementById('auto-sync-status').classList.toggle('hidden',!w.seed);
+      const selector=document.getElementById('receive-selector');
+      selector.classList.add('hidden');
+      document.getElementById('receive-selector-label').classList.add('hidden');
+      selector.onchange=null;
+      showReceiveAddress(w.address);
+      if (w.seed) {
+        setupSubaddresses(w).catch(()=>{if(activeWallet===w)status('Não foi possível carregar subendereços.');});
+        window.syncWallet().catch(()=>{});
+        return;
+      }
       try {
         const r = await fetch('/api/wallet/balance', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ address: w.address })
         });
         const d = await r.json();
-        if (r.ok) {
+        if (r.ok && activeWallet===w) {
           document.getElementById('bal-total').textContent = Number(d.balanceLia || 0).toFixed(4) + ' LIA';
           document.getElementById('bal-unlocked').textContent = 'Desbloqueado: ' + Number(d.unlockedLia || 0).toFixed(4) + ' LIA';
-          const list = d.transfers || [];
-          document.getElementById('tx-list').innerHTML = list.length ? list.map(tx =>
-            '<div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex justify-between"><span>' + tx.type + ' (' + tx.hash.slice(0,12) + '...)</span><strong class="text-sky-300">' + tx.amountLia + ' LIA</strong></div>'
-          ).join('') : 'Nenhuma transação registrada ainda.';
+          renderHistory((d.transfers||[]).map(t=>({...t,tx_hash:t.hash,displayAmount:String(t.amountLia)+' LIA'})));
         }
       } catch {}
+    }
+
+    function showReceiveAddress(address) {
+      document.getElementById('pub-address').textContent=address;
+      const image=document.getElementById('qr-receive');
+      image.removeAttribute('src');
+      walletQr(address).then(qr=>{
+        if(activeWallet && document.getElementById('pub-address').textContent===address) image.src=qr;
+      }).catch(()=>{});
+    }
+    let signerJob;
+    function getSigner() {
+      if(!signerJob) signerJob=window.createLiauraSigner({ locateFile: (file, prefix) => file === "liaura-signer.wasm" ? "/v45-liaura-signer.wasm" : prefix + file }).then(signer=>{
+        if(['make_subaddresses','scan_output_v127','build_signed_tx_v127'].some(k=>typeof signer[k]!=='function')) throw new Error('Atualização do assinador incompleta');
+        return signer;
+      }).catch(e=>{signerJob=null;throw e;});
+      return signerJob;
+    }
+    async function setupSubaddresses(wallet) {
+      const keys=deriveWalletFromSeed(wallet.seed);
+      const signer=await getSigner();
+      if(activeWallet!==wallet) return;
+      const result=JSON.parse(signer.make_subaddresses(keys.privateViewKey,keys.publicSpendKey));
+      if(!result.ok || result.addresses?.length!==51) throw new Error('Tabela de subendereços inválida');
+      const addresses=result.addresses.map(k=>k.index===0?wallet.address:encodeSubaddress(k.publicSpendKey,k.publicViewKey));
+      const selector=document.getElementById('receive-selector');
+      selector.replaceChildren(...addresses.map((_a,i)=>new Option(i?'Subendereço #'+i:'Endereço principal',i)));
+      selector.onchange=()=>{if(activeWallet===wallet)showReceiveAddress(addresses[Number(selector.value)]);};
+      selector.classList.remove('hidden');
+      document.getElementById('receive-selector-label').classList.remove('hidden');
+    }
+    function renderHistory(items) {
+      const list=document.getElementById('tx-list'), sorted=sync.sortHistory(items);
+      if(!sorted.length) {list.textContent='Nenhuma transação registrada ainda.';return;}
+      const frag=document.createDocumentFragment();
+      for(const u of sorted) {
+        const row=document.createElement('div');
+        row.className='p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex justify-between';
+        const label=document.createElement('span');
+        label.textContent=[u.type==='pending'?'Envio pendente':u.type==='out'?'Enviada':u.type==='in'?'Recebida':String(u.type||'Transação'),
+          u.subaddress_index>0?'Subendereço #'+u.subaddress_index:'',
+          u.block_height>0?'Bloco #'+u.block_height:'',
+          '('+String(u.tx_hash||'').slice(0,12)+'...)'].filter(Boolean).join(' • ');
+        const amount=document.createElement('strong');
+        amount.className='text-sky-300';
+        amount.textContent=u.displayAmount ?? formatLiaAtomic(u.amount)+' LIA';
+        row.append(label,amount);frag.append(row);
+      }
+      list.replaceChildren(frag);
     }
 
     window.showTab = function showTab(t) {
@@ -420,178 +487,209 @@
       } catch (e) { alert('Permissão de câmera negada ou indisponível.'); }
     }
 
-        function extractTxPubHex(extra) {
-      if (typeof extra === 'string') {
-        const idx = extra.indexOf('01');
-        return idx >= 0 && extra.length >= idx + 66 ? extra.slice(idx + 2, idx + 66) : '';
-      }
-      if (Array.isArray(extra)) {
-        const pos = extra.indexOf(1);
-        if (pos >= 0 && extra.length >= pos + 33) {
-          return extra.slice(pos + 1, pos + 33).map(b => b.toString(16).padStart(2, '0')).join('');
-        }
-      }
-      return '';
-    }
-
     function formatLiaAtomic(atomic) {
       const a = typeof atomic === 'bigint' ? atomic : BigInt(atomic || 0);
       const whole = a / 1000000000000n;
-      const frac = (a % 1000000000000n) / 100000000n;
-      return whole.toString() + '.' + frac.toString().padStart(4, '0');
+      const frac=(a%1000000000000n).toString().padStart(12,'0').replace(/0+$/,'').padEnd(4,'0');
+      return whole.toString()+'.'+frac;
     }
 
-    window.syncWallet = async function syncWallet() {
-      if (!activeWallet?.address || window.__LIAURA_SYNCING__) return window.__LIAURA_UTXOS__ || [];
-      window.__LIAURA_SYNCING__ = true;
-      try {
-        const infoR = await fetch('https://node.serviupedidos.com.br/json_rpc', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', id: '0', method: 'get_info' })
-        });
-        const info = await infoR.json();
-        const height = Number(info?.result?.height || 0);
-        window.__LIAURA_HEIGHT__ = height;
-        document.getElementById('net-status').textContent = 'Sincronizado • Bloco #' + height;
+    const sync = globalThis.LiauraSync;
+    const hex64 = /^[0-9a-f]{64}$/i;
+    const nodeBase = 'https://node.serviupedidos.com.br';
+    const status = (text) => { document.getElementById('net-status').textContent = text; };
+    let syncJob = null;
 
-        if (activeWallet.seed && typeof window.createLiauraSigner === 'function') {
-          const keys = deriveWalletFromSeed(activeWallet.seed);
-          const signer = await window.createLiauraSigner();
-          const stateKey = 'liaura_scan_state_v41_' + activeWallet.address + '_mainnet';
-          let savedState = null;
-          try { savedState = JSON.parse(localStorage.getItem(stateKey) || 'null'); } catch { savedState = null; }
-          let startH = 0;
-          let found = [];
-          if (savedState && savedState.schema === 41 && Number.isInteger(savedState.height) && savedState.height >= 0 && Array.isArray(savedState.utxos)) {
-            startH = savedState.height <= height ? savedState.height : 0;
-            found = savedState.height <= height ? savedState.utxos : [];
-          }
-          const txHashes = [];
-          let rpcFailed = false;
-          const txBlocks = [];
-          for (let s = startH; s < height; s += 1000) {
-            const e = Math.min(height - 1, s + 999);
-            document.getElementById('net-status').textContent = 'Sincronizando cabeçalhos • #' + s + '–#' + e + ' / #' + height;
-            const hrRes = await fetch('https://node.serviupedidos.com.br/json_rpc', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ jsonrpc: '2.0', id: '0', method: 'get_block_headers_range', params: { start_height: s, end_height: e } })
-            }).catch(() => null);
-            if (!hrRes || !hrRes.ok) { rpcFailed = true; break; }
-            const hrJson = await hrRes.json().catch(() => null);
-            const headers = hrJson?.result?.headers;
-            if (!Array.isArray(headers)) { rpcFailed = true; break; }
-            for (const hd of headers) {
-              if (hd.miner_tx_hash) txHashes.push(hd.miner_tx_hash);
-              if (Number(hd.num_txes || 0) > 0) txBlocks.push(Number(hd.height));
-            }
-          }
-          for (let i = 0; !rpcFailed && i < txBlocks.length; i += 10) {
-            const batch = txBlocks.slice(i, i + 10);
-            document.getElementById('net-status').textContent = 'Sincronizando blocos com txs • ' + Math.min(i + 10, txBlocks.length) + ' / ' + txBlocks.length;
-            const results = await Promise.all(batch.map(async (h) => {
-              const bRes = await fetch('https://node.serviupedidos.com.br/json_rpc', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ jsonrpc: '2.0', id: '0', method: 'get_block', params: { height: h } })
-              }).catch(() => null);
-              if (!bRes || !bRes.ok) return null;
-              return bRes.json().catch(() => null);
-            }));
-            for (const bR of results) {
-              if (!bR || !bR.result) { rpcFailed = true; break; }
-              const hashes = bR?.result?.tx_hashes || JSON.parse(bR?.result?.json || '{}')?.tx_hashes || [];
-              if (bR?.result?.miner_tx_hash) txHashes.push(bR.result.miner_tx_hash);
-              txHashes.push(...hashes);
-            }
-          }
-          if (!rpcFailed && txHashes.length) {
-            const allTxs = [];
-            for (let i = 0; i < txHashes.length; i += 100) {
-              const batch = txHashes.slice(i, i + 100);
-              const txRes = await fetch('https://node.serviupedidos.com.br/get_transactions', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ txs_hashes: batch, decode_as_json: true })
-              }).catch(() => null);
-              const txR = (txRes && txRes.ok) ? await txRes.json().catch(() => null) : null;
-              if (!txR) { rpcFailed = true; break; }
-              if (Array.isArray(txR.txs)) allTxs.push(...txR.txs);
-            }
-            for (const entry of allTxs) {
-              const parsed = JSON.parse(entry.as_json || '{}');
-              const extra = parsed.extra || [];
-              const txPubHex = extractTxPubHex(extra);
-              if (!txPubHex) continue;
-              const vouts = parsed.vout || [];
-              for (let j = 0; j < vouts.length; j++) {
-                const outPk = vouts[j]?.target?.tagged_key?.key || vouts[j]?.target?.key || '';
-                if (outPk.length !== 64) continue;
-                const ecdhAmtHex = parsed.rct_signatures?.ecdhInfo?.[j]?.amount || '';
-                const sc = JSON.parse(signer.scan_outputs_rct(txPubHex, outPk, j, keys.privateViewKey, keys.publicSpendKey, keys.privateSpendKey, ecdhAmtHex));
-                if (sc.ok && sc.mine) {
-                  const plainAmt = BigInt(vouts[j].amount || 0);
-                  let amtAtomic = 0n;
-                  if (plainAmt > 0n) {
-                    amtAtomic = plainAmt;
-                  } else if (sc.amount_ok && typeof sc.decrypted_amount === 'string' && /^\d+$/.test(sc.decrypted_amount)) {
-                    amtAtomic = BigInt(sc.decrypted_amount);
-                  } else {
-                    continue;
-                  }
-                  if (amtAtomic <= 0n) continue;
-                  const dedupKey = sc.key_image || ((entry.tx_hash || '') + ':' + j);
-                  if (found.some(f => (f.key_image || (f.tx_hash + ':' + f.out_idx)) === dedupKey)) continue;
-                  found.push({
-                    global_index: (entry.output_indices || [])[j] ?? j,
-                    out_idx: j,
-                    is_coinbase: plainAmt > 0n,
-                    amount: amtAtomic.toString(),
-                    tx_pub_hex: txPubHex,
-                    key_image: sc.key_image,
-                    block_height: Number(entry.block_height || height),
-                    unlock_time: Number(parsed.unlock_time || 0),
-                    tx_hash: entry.tx_hash || ''
-                  });
-                }
-              }
-            }
-          }
-          if (!rpcFailed && found.length) {
-              const spRes = await fetch('https://node.serviupedidos.com.br/is_key_image_spent', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ key_images: found.map(u => u.key_image) })
-              });
-              if (!spRes.ok) throw new Error('is_key_image_spent HTTP ' + spRes.status);
-              const spR = await spRes.json();
-              const statuses = Array.isArray(spR.spent_status) ? spR.spent_status : [];
-              if (statuses.length !== found.length) throw new Error('is_key_image_spent length mismatch');
-              found.forEach((u, idx) => { u.spent = statuses[idx] !== 0; });
-              window.__LIAURA_UTXOS__ = found.filter(u => !u.spent);
-              const nowSec = Math.floor(Date.now() / 1000);
-              const isUnlocked = (u) => (height - u.block_height >= 10) && (!u.unlock_time || (u.unlock_time < 500000000 ? height >= u.unlock_time : nowSec >= u.unlock_time));
-              const totalAt = window.__LIAURA_UTXOS__.reduce((a, u) => a + BigInt(u.amount), 0n);
-              const unlAt = window.__LIAURA_UTXOS__.filter(isUnlocked).reduce((a, u) => a + BigInt(u.amount), 0n);
-              document.getElementById('bal-total').textContent = formatLiaAtomic(totalAt) + ' LIA';
-              document.getElementById('bal-unlocked').textContent = 'Desbloqueado: ' + formatLiaAtomic(unlAt) + ' LIA';
-              document.getElementById('tx-list').innerHTML = found.map(u =>
-                '<div class="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex justify-between"><span>' + (u.spent ? 'Gasta' : 'Recebida') + ' (' + u.tx_hash.slice(0, 12) + '...)</span><strong class="text-sky-300">' + formatLiaAtomic(BigInt(u.amount)) + ' LIA</strong></div>'
-              ).join('');
-            }
-          if (!rpcFailed) {
-            localStorage.setItem(stateKey, JSON.stringify({ schema: 41, height, utxos: found }));
-            document.getElementById('net-status').textContent = 'Sincronizado • Bloco #' + height;
+    function nodePost(endpoint, data) {
+      return sync.readRetry(async () => {
+        // Chromium reuses its HTTP connections; Fetch keepalive is not a connection header.
+        const res = await fetch(nodeBase + endpoint, {
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(data), signal:AbortSignal.timeout(sync.TIMEOUT), redirect:'error'
+        });
+        if (!res.ok) { await res.body?.cancel(); throw sync.httpError(res.status); }
+        return res.json();
+      });
+    }
+    async function nodeRpc(method,params={}) {
+      const json=await nodePost('/json_rpc',{jsonrpc:'2.0',id:'0',method,params});
+      if (json.error || !json.result) throw new Error('RPC ' + method);
+      return json.result;
+    }
+    async function walletCheckpoint(keys,address,verifyActive,kind='scan') {
+      const utf8=new TextEncoder();
+      const digest=await crypto.subtle.digest('SHA-256',utf8.encode('LiAura wallet cache v44:'+keys.privateViewKey+':'+address));
+      const key=await crypto.subtle.importKey('raw',digest,'AES-GCM',false,['encrypt','decrypt']);
+      const name='liaura_'+kind+'_state_v44_'+address+'_mainnet';
+      const aad=utf8.encode(name);
+      return {
+        lockName:name,
+        async load() {
+          const raw=localStorage.getItem(name);
+          if (!raw) return null;
+          const box=JSON.parse(raw);
+          if (box.schema!==1) throw new Error('Checkpoint local inválido');
+          const iv=Uint8Array.from(atob(box.iv),c=>c.charCodeAt(0));
+          const enc=Uint8Array.from(atob(box.enc),c=>c.charCodeAt(0));
+          const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:aad},key,enc);
+          return JSON.parse(new TextDecoder().decode(bytes));
+        },
+        async save(state) {
+          const iv=crypto.getRandomValues(new Uint8Array(12));
+          const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad},key,utf8.encode(JSON.stringify(state)));
+          const b64=array=>{let binary='';for(const b of array) binary+=String.fromCharCode(b);return btoa(binary);};
+          verifyActive();
+          localStorage.setItem(name,JSON.stringify({schema:1,iv:b64(iv),enc:b64(new Uint8Array(encrypted))}));
+        }
+      };
+    }
+    async function outgoingHistory(wallet,keys,record=null,height=null) {
+      const verify=()=>{if(activeWallet!==wallet) throw new Error('Carteira bloqueada ou alterada');};
+      const cache=await walletCheckpoint(keys,wallet.address,verify,'outgoing');
+      const work=async()=>{
+        verify();
+        const old=(await cache.load()) || [];
+        if(!Array.isArray(old)) throw new Error('Histórico local inválido');
+        if(record) {
+          const next=[...old.filter(x=>x.tx_hash!==record.tx_hash),record];
+          await cache.save(next);
+          return next;
+        }
+        const candidates=old.filter(x=>x.type==='pending').map(x=>x.tx_hash);
+        if(!height || !candidates.length) return old;
+        const confirmed=new Map();
+        for(let i=0;i<candidates.length;i+=50) {
+          const batch=candidates.slice(i,i+50);
+          const res=await nodePost('/get_transactions',{txs_hashes:batch,decode_as_json:false}).catch(()=>null);
+          if(res?.status==='OK' && Array.isArray(res.txs)) for(const t of res.txs) {
+            if(batch.includes(t.tx_hash)&&t.in_pool===false&&Number.isSafeInteger(t.block_height)&&t.block_height>0&&t.block_height<height) confirmed.set(t.tx_hash,t.block_height);
           }
         }
-      } catch (e) { console.error('syncWallet error:', e); } finally {
-        window.__LIAURA_SYNCING__ = false;
+        verify();
+        if(!confirmed.size) return old;
+        const next=old.map(t=>confirmed.has(t.tx_hash)?{...t,type:'out',block_height:confirmed.get(t.tx_hash)}:t);
+        await cache.save(next);
+        return next;
+      };
+      return navigator.locks?navigator.locks.request(cache.lockName,work):work();
+    }
+    const unlockedAt=(u,height) => height-u.block_height >= (u.is_coinbase ? 60 : 10) &&
+      (!u.unlock_time || (u.unlock_time<500000000 ? height>=u.unlock_time : Date.now()/1000>=u.unlock_time));
+
+    async function doSync(wallet) {
+      const verifyActive=()=>{if(activeWallet!==wallet) throw new Error('Carteira bloqueada ou alterada');};
+      if (!wallet.seed) {
+        const info=await nodeRpc('get_info');
+        verifyActive();
+        status('Nó conectado • Bloco #'+info.height);
+        return [];
       }
-      return window.__LIAURA_UTXOS__ || [];
+      if (typeof window.createLiauraSigner!=='function') throw new Error('Assinador indisponível');
+      const keys=deriveWalletFromSeed(wallet.seed);
+      if (keys.address!==wallet.address) throw new Error('Endereço incompatível com a carteira');
+      const [signer,cache]=await Promise.all([getSigner(),walletCheckpoint(keys,wallet.address,verifyActive)]);
+      const work=async ()=>{
+        verifyActive();
+        status('Conectando ao nó para sincronizar…');
+        const info=await nodeRpc('get_info');
+        if (info.mainnet===false) throw new Error('Nó incompatível');
+        const result=await sync.scan({
+          rpc:nodeRpc,post:nodePost,info,initial:await cache.load(),save:cache.save,verifyActive,
+          progress:(next,height)=>{verifyActive();status('Sincronizando • '+next+' / '+height+' blocos');},
+          inspect:entry=>{
+            const parsed=JSON.parse(entry.as_json);
+            const {primary,additional}=sync.txPublicKeys(parsed.extra,parsed.vout?.length);
+            const found=[];
+            if (!hex64.test(primary||'')) return found;
+            const coinbase=parsed.vin?.[0]?.gen!=null;
+            const vouts=parsed.vout || [];
+            for (let j=0;j<vouts.length;j++) {
+              const outPk=vouts[j]?.target?.tagged_key?.key || vouts[j]?.target?.key || '';
+              if (!hex64.test(outPk)) continue;
+              const ecdh=parsed.rct_signatures?.ecdhInfo?.[j]?.amount || '';
+              const sc=JSON.parse(signer.scan_output_v127(primary,outPk,j,keys.privateViewKey,keys.publicSpendKey,keys.privateSpendKey,ecdh,additional[j]||''));
+              const txPubHex=sc.tx_pub_hex || primary;
+              if (sc.ok!==true || !sc.mine) continue;
+              if (!coinbase && !sc.amount_ok) throw new Error('Valor RingCT incompleto');
+              const amount=BigInt(coinbase?vouts[j].amount:sc.decrypted_amount);
+              const global_index=entry.output_indices?.[j];
+              if (!hex64.test(sc.key_image ?? '') || !Number.isSafeInteger(global_index) || global_index<0) throw new Error('Metadados de saída inválidos');
+              if (amount>0n) found.push({global_index,out_idx:j,is_coinbase:coinbase,amount:amount.toString(),tx_pub_hex:txPubHex,
+                keyImage:sc.key_image,key_image:sc.key_image,height:entry.block_height,block_height:entry.block_height,unlock_time:Number(parsed.unlock_time || 0),tx_hash:entry.tx_hash,subaddress_index:sc.subaddress_index});
+            }
+            return found;
+          }
+        });
+        verifyActive();
+        const {height,state,unspent}=result;
+        const outgoing=await outgoingHistory(wallet,keys,null,height).catch(()=>[]);
+        verifyActive();
+        wallet.syncedHeight=state.syncedHeight;
+        wallet.height=height;
+        wallet.utxos=unspent;
+        window.__LIAURA_HEIGHT__=height;
+        window.__LIAURA_UTXOS__=unspent.map(u=>({...u}));
+        document.getElementById('bal-total').textContent=formatLiaAtomic(unspent.reduce((a,u)=>a+BigInt(u.amount),0n))+' LIA';
+        document.getElementById('bal-unlocked').textContent='Desbloqueado: '+formatLiaAtomic(unspent.filter(u=>unlockedAt(u,height)).reduce((a,u)=>a+BigInt(u.amount),0n))+' LIA';
+        renderHistory([...state.outputs.map(u=>({...u,type:'in'})),...outgoing]);
+        status('Sincronizado • Bloco #'+height);
+        return unspent;
+      };
+      return navigator.locks ? navigator.locks.request(cache.lockName,work) : work();
+    }
+
+    window.syncWallet = function syncWallet() {
+      const wallet=activeWallet;
+      if (!wallet?.address) return Promise.resolve([]);
+      if (syncJob?.wallet===wallet) return syncJob.promise;
+      const job={wallet};
+      syncJob=job;
+      window.__LIAURA_SYNCING__=true;
+      job.promise=doSync(wallet).catch(error=>{
+        if (activeWallet===wallet) status('Sincronização pausada. Atualize para retomar do último lote salvo.');
+        console.warn('Sync paused:', error.message);
+        return null;
+      }).finally(()=>{
+        if (syncJob===job) {syncJob=null;window.__LIAURA_SYNCING__=false;}
+      });
+      return job.promise;
     };
 
-    window.sendLia = async function sendLia() {
-      const to = document.getElementById('send-to').value.trim();
-      const amount = Number(document.getElementById('send-amount').value);
-      if (!/^Rk[1-9A-HJ-NP-Za-km-z]{93,97}$/.test(to) || !(amount > 0)) {
-        return alert('Informe um endereço Rk... válido e valor maior que zero.');
+    setInterval(()=>{
+      const wallet=activeWallet;
+      if(!wallet?.seed) return;
+      if(pollingWallet!==wallet) {
+        pollingWallet?.autoSync?.stop();
+        pollingWallet=wallet;
+        wallet.autoSync=sync.createAutoSync({
+          readHeight:async()=>{const r=await nodePost('/get_height',{});return r.status==='OK'?r:null;},
+          isCurrent:()=>activeWallet===wallet,
+          isBusy:()=>syncJob?.wallet===wallet,
+          syncedHeight:()=>wallet.syncedHeight||0,
+          refresh:()=>window.syncWallet()
+        });
       }
+      wallet.autoSync.tick().catch(()=>{});
+    },20000);
+
+    window.sendLia = async function sendLia() {
+      const wallet=activeWallet;
+      if (!wallet || wallet.sending) return;
+      wallet.sending=true;
+      try {await sendFrom(wallet);}
+      catch {if(activeWallet===wallet)alert('Não foi possível confirmar o envio. Confira o histórico antes de tentar novamente.');}
+      finally {wallet.sending=false;}
+    };
+
+    async function sendFrom(wallet) {
+      const to = document.getElementById('send-to').value.trim();
+      const amount = document.getElementById('send-amount').value.trim();
+      let dest;
+      try {dest=decodeAddress(to);} catch {return alert('Informe um endereço LIA válido.');}
+      if (!/^[0-9]+(?:\.[0-9]{1,12})?$/.test(amount)) return alert('Informe um valor válido com até 12 casas decimais.');
+      const [whole,fraction='']=amount.split('.');
+      const atomicBig=BigInt(whole)*1000000000000n+BigInt(fraction.padEnd(12,'0'));
+      if(atomicBig<=0n || atomicBig+10000000000n>BigInt(Number.MAX_SAFE_INTEGER)) return alert('Valor fora do limite seguro.');
       const pwd = prompt('Confirme sua senha local para assinar no navegador (WASM):');
       if (!pwd) return;
       let decrypted;
@@ -602,18 +700,16 @@
       }
       if (!decrypted?.seed) return alert('Esta carteira é somente leitura (sem seed de 25 palavras).');
       const keys = deriveWalletFromSeed(decrypted.seed);
-      const signer = await window.createLiauraSigner();
-      const atomicBig = BigInt(Math.round(amount * 1e4)) * 100000000n;
+      const signer = await getSigner();
       const feeBig = 10000000000n;
       const atomic = Number(atomicBig);
       const fee = Number(feeBig);
       // 1. Verificar UTXOs reais não gastas e desbloqueadas via /is_key_image_spent
-      if (!window.__LIAURA_UTXOS__ || !window.__LIAURA_UTXOS__.length) await window.syncWallet();
+      if (activeWallet!==wallet || decrypted.address!==wallet.address || await window.syncWallet()===null || activeWallet!==wallet) return alert('Sincronize a carteira antes de enviar.');
       const isHex64 = (v) => typeof v === 'string' && /^[0-9a-fA-F]{64}$/.test(v);
-      const nowSec = Math.floor(Date.now() / 1000);
-      const curH = Number(window.__LIAURA_HEIGHT__ || 0);
-      const isMature = (u) => (!curH || curH - Number(u.block_height || 0) >= 10) && (!u.unlock_time || (u.unlock_time < 500000000 ? (!curH || curH >= u.unlock_time) : nowSec >= u.unlock_time));
-      const rawUtxos = (window.__LIAURA_UTXOS__ || []).filter(u => isMature(u) && BigInt(u.amount || 0) >= atomicBig + feeBig);
+      const curH = Number(wallet.height || 0);
+      const isMature = (u) => curH>0 && unlockedAt(u,curH);
+      const rawUtxos = (wallet.utxos || []).filter(u => isMature(u) && BigInt(u.amount || 0) >= atomicBig + feeBig);
       if (!rawUtxos.length) return alert('Nenhuma UTXO desbloqueada com saldo suficiente (incl. taxa de 0.0100 LIA).');
       const utxos = rawUtxos.filter(u => isHex64(u.tx_pub_hex || u.tx_pub_key) && isHex64(u.key_image));
       if (!utxos.length) return alert('UTXO sem tx_pub_hex válido — envio bloqueado por segurança');
@@ -678,23 +774,27 @@
       }
       if (decoyRows.length < 15) return alert('O nó não retornou 15 saídas desbloqueadas para o anel. Envio bloqueado.');
       const decoys = decoyRows.slice(0, 15).join(';');
-      const signed = JSON.parse((() => { const dest = decodeAddress(to); return signer.build_signed_tx(selected.tx_pub_hex || selected.tx_pub_key, Number(selected.out_idx || 0), keys.privateViewKey, keys.privateSpendKey, realGlobalIdx, Number(selected.amount), keys.publicViewKey, keys.publicSpendKey, dest.publicViewKey, dest.publicSpendKey, atomic, fee, decoys, selected.is_coinbase ? 1 : 0); })());
-      if (!signed.ok) return alert('Erro ao assinar no WASM: ' + (signed.error || 'desconhecido'));
+      const signed = JSON.parse(signer.build_signed_tx_v127(selected.tx_pub_hex || selected.tx_pub_key, Number(selected.out_idx || 0), keys.privateViewKey, keys.privateSpendKey, realGlobalIdx, Number(selected.amount), keys.publicViewKey, keys.publicSpendKey, dest.publicViewKey, dest.publicSpendKey, atomic, fee, decoys, selected.is_coinbase ? 1 : 0, selected.subaddress_index ?? 0, dest.isSubaddress));
+      if (!signed.ok || signed.ring_size!==16 || signed.clsag_s!==16 || !hex64.test(signed.tx_hash||'') || !/^(?:[0-9a-f]{2})+$/i.test(signed.tx_as_hex||'')) return alert('Erro ao assinar no WASM: ' + (signed.error || 'transação inválida'));
+      if (activeWallet!==wallet) return alert('A carteira mudou antes do envio.');
       const txRes = await fetch('https://node.serviupedidos.com.br/sendrawtransaction', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tx_as_hex: signed.tx_as_hex })
       });
       const txData = await txRes.json();
-      if (txData.status !== 'OK') {
+      if (!txRes.ok || txData.status !== 'OK' || txData.not_relayed) {
         const flags = ['double_spend','fee_too_low','invalid_input','invalid_output','too_big','overspend','not_relayed'].filter(k => txData[k]).join(', ');
         return alert('Daemon rejeitou: ' + (txData.reason || txData.status || 'erro') + (flags ? ' [' + flags + ']' : ''));
       }
-      alert('Transação enviada! Hash: ' + signed.tx_hash);
-      renderWallet();
+      const saved=await outgoingHistory(wallet,keys,{tx_hash:signed.tx_hash,amount:String(atomic),type:'pending',block_height:0,timestamp:Math.floor(Date.now()/1000)}).then(()=>true,()=>false);
+      if(activeWallet===wallet) {
+        alert('Transação aceita! Hash: '+signed.tx_hash+(saved?'':' (histórico local não salvo)'));
+        window.syncWallet();
+      }
     }
 
     fetch('/api/wallet/status').then(r => r.json()).then(d => {
-      document.getElementById('net-status').textContent = d.connected ? 'Sincronizado • Bloco #' + d.height : 'Modo Offline / Pronto para sincronizar';
+      if (!activeWallet) status(d.connected ? 'Nó conectado • Bloco #'+d.height : 'Modo Offline / Pronto para sincronizar');
     }).catch(() => {});
 
     renderWallet();

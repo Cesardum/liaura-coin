@@ -8,6 +8,8 @@ const os = require('os');
 const crypto = require('crypto');
 const dns = require('dns').promises;
 const { WasmWalletBackend } = require('./wasm-backend');
+const { httpError, readRetry, TIMEOUT } = require('./sync-core');
+const { DEFAULT_DAEMON_URL } = require('./daemon-config');
 
 function resolveWalletRpcBin() {
   if (process.env.LIAURA_WALLET_RPC_BIN) return process.env.LIAURA_WALLET_RPC_BIN;
@@ -70,11 +72,13 @@ function isPrivateOrReservedIp(ip) {
 function parseDaemonEndpoint(raw) {
   const input = String(raw || '').trim();
   if (!input) throw new Error('Endereço do nó vazio');
-  const withProto = /^https?:\/\//i.test(input) ? input : `http://${input}`;
+  const explicitScheme = /^https?:\/\//i.test(input);
+  const withProto = explicitScheme ? input : `http://${input}`;
+  if (/[\s\\?#]/.test(withProto) || (!explicitScheme && input.includes('://'))) throw new Error('URL do nó inválida');
   let u;
   try { u = new URL(withProto); } catch { throw new Error('URL do nó inválida'); }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Protocolo não suportado');
-  if (!u.hostname || u.username || u.password || (u.pathname && u.pathname !== '/') || u.search || u.hash) {
+  if (!u.hostname || u.username || u.password || !/^\/*$/.test(u.pathname) || u.search || u.hash) {
     throw new Error('Formato de endereço do nó inválido');
   }
   const ssl = u.protocol === 'https:';
@@ -82,18 +86,21 @@ function parseDaemonEndpoint(raw) {
   if (ssl && (hostBare.toLowerCase() === 'localhost' || (net.isIP(hostBare) && isPrivateOrReservedIp(hostBare)))) {
     throw new Error('Destino HTTPS interno não permitido');
   }
-  const port = u.port ? parseInt(u.port, 10) : (ssl ? 443 : 19081);
+  const port = u.port ? parseInt(u.port, 10) : (ssl ? 443 : explicitScheme || /:80\/*$/.test(input) ? 80 : 19081);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Porta do nó inválida');
-  return { protocol: u.protocol, host: u.hostname, port, ssl, cliAddress: `${u.hostname}:${port}` };
+  const authority = `${u.hostname}:${port}`;
+  const url = port === (ssl ? 443 : 80) ? `${u.protocol}//${u.hostname}` : `${u.protocol}//${authority}`;
+  return { protocol: u.protocol, host: hostBare, port, ssl, cliAddress: authority, url };
 }
 
 class WalletBackend {
   constructor(options = {}) {
     this.walletDir = options.walletDir || path.join(os.homedir(), '.local', 'share', 'liaura-wallet', 'wallets');
-    this.enableWasm = options.enableWasm ?? (process.platform === 'win32');
+    this.enableWasm = options.enableWasm ?? true;
     this.wasmBackend = null;
-    this.daemonAddress = options.daemonAddress || (this.enableWasm ? 'https://node.serviupedidos.com.br' : '127.0.0.1:19081');
-    this.endpoint = parseDaemonEndpoint(this.daemonAddress);
+    this.configureDaemon(parseDaemonEndpoint(options.daemonAddress ?? DEFAULT_DAEMON_URL));
+    this.walletOperations = 0;
+    this.changingDaemon = false;
     this.rpcBin = options.rpcBin || DEFAULT_WALLET_RPC;
     this.extraArgs = options.extraArgs || [];
     this.port = null;
@@ -106,6 +113,12 @@ class WalletBackend {
     this.agent = new http.Agent({ keepAlive: true });
     this.proxyServer = null;
     this.proxyPort = null;
+    this.proxyAgent = new https.Agent({keepAlive:true});
+  }
+
+  configureDaemon(endpoint) {
+    this.endpoint = endpoint;
+    this.daemonAddress = endpoint.url;
   }
 
   ensureWalletDir() {
@@ -150,7 +163,8 @@ class WalletBackend {
           lookup: (_h, opts, cb) => (opts && opts.all ? cb(null, [{ address: pinnedIp, family: pinnedFamily }]) : cb(null, pinnedIp, pinnedFamily)),
           rejectUnauthorized: true,
           headers: { 'Content-Type': req.headers['content-type'] || 'application/json', 'Content-Length': body.length },
-          timeout: 15000
+          agent: this.proxyAgent,
+          timeout: TIMEOUT
         }, (upRes) => {
           let respBytes = 0;
           res.writeHead(upRes.statusCode || 502, upRes.headers);
@@ -181,8 +195,7 @@ class WalletBackend {
     if (!this.rpcBin || !fs.existsSync(this.rpcBin)) {
       if (this.enableWasm) {
         this.ensureWalletDir();
-        const e = this.endpoint;
-        const engine = new WasmWalletBackend(this.walletDir, (m,p) => this.daemonRpc(m,p), () => `${e.protocol}//${e.host}:${e.port}`);
+        const engine = new WasmWalletBackend(this.walletDir, (m,p) => this.daemonRpc(m,p), () => this.daemonAddress);
         await engine.init();
         this.wasmBackend = engine;
         return;
@@ -236,7 +249,7 @@ class WalletBackend {
     while (Date.now() - start < timeoutMs) {
       if (!this.proc) throw new Error('Motor nativo não está em execução');
       try {
-        await this.rpc('get_version');
+        await this._rpc('get_version');
         return;
       } catch {
         await new Promise((r) => setTimeout(r, 250));
@@ -245,13 +258,42 @@ class WalletBackend {
     throw new Error('liaura-wallet-rpc não respondeu a tempo');
   }
 
-  async restart(daemonAddress) {
-    if (daemonAddress) {
-      this.daemonAddress = daemonAddress;
-      this.endpoint = parseDaemonEndpoint(daemonAddress);
-    }
-    await this.stop();
-    await this.start();
+  async setDaemon(daemonAddress, persist) {
+    const next = parseDaemonEndpoint(daemonAddress);
+    if (this.changingDaemon) throw new Error('Já existe uma alteração do nó em andamento.');
+    this.changingDaemon = true;
+    const previous = this.endpoint;
+    let restarted = false;
+    try {
+      // Permit saving an offline node, but reject a verified non-mainnet node.
+      const info = await this.daemonRpc('get_info', {}, next, false).catch(() => null);
+      if (info?.mainnet === false) throw new Error('Nó incompatível: a carteira aceita apenas nós da mainnet.');
+      if (this.walletOperations) throw new Error('A carteira está ocupada. Aguarde a operação terminar e salve novamente.');
+      if (this.wasmBackend || next.url === previous.url) {
+        // Write first; a failed save leaves the running WASM wallet unchanged.
+        persist(next.url);
+        if (next.url !== previous.url) {
+          this.configureDaemon(next);
+          this.wasmBackend.resetDaemonCache();
+        }
+      } else {
+        await this.stop();
+        this.configureDaemon(next);
+        try {
+          await this.start();
+          persist(next.url);
+          restarted = true;
+        } catch (error) {
+          await this.stop();
+          this.configureDaemon(previous);
+          try { await this.start(); } catch (rollbackError) {
+            throw new Error(`Não foi possível restaurar o nó anterior: ${rollbackError.message}`, { cause: error });
+          }
+          throw error;
+        }
+      }
+      return { daemonAddress: this.daemonAddress, reachable: info?.status === 'OK', reopenedRequired: restarted };
+    } finally { this.changingDaemon = false; }
   }
 
   async stop() {
@@ -260,7 +302,7 @@ class WalletBackend {
       this.wasmBackend = null;
     }
     if (this.proc) {
-      try { await this.rpc('stop_wallet'); } catch {}
+      try { await this._rpc('stop_wallet'); } catch {}
       if (this.proc) {
         this.proc.kill('SIGTERM');
         this.proc = null;
@@ -274,7 +316,7 @@ class WalletBackend {
       this.proxyServer = null;
       this.proxyPort = null;
     }
-    try { this.agent.destroy(); } catch {}
+    try { this.agent.destroy(); this.proxyAgent.destroy(); } catch {}
     if (this.confPath && fs.existsSync(this.confPath)) {
       try { fs.unlinkSync(this.confPath); } catch {}
       this.confPath = null;
@@ -317,6 +359,13 @@ class WalletBackend {
   }
 
   async rpc(method, params = {}) {
+    if (this.changingDaemon) throw new Error('Aguarde a alteração do nó terminar.');
+    this.walletOperations++;
+    try { return await this._rpc(method, params); } finally { this.walletOperations--; }
+  }
+
+  async _rpc(method, params = {}) {
+    if(method==='poll_new_blocks') return this.wasmBackend?.pollNewBlocks() ?? false;
     if (this.wasmBackend) return this.wasmBackend.rpc(method, params);
     if (!this.port) throw new Error('Backend RPC não iniciado');
     const body = JSON.stringify({ jsonrpc: '2.0', id: '0', method, params });
@@ -331,37 +380,22 @@ class WalletBackend {
     return parsed.result || {};
   }
 
-  daemonRpc(method, params = {}) {
-    const { host, port, ssl } = this.endpoint;
-    const client = ssl ? https : http;
-    return new Promise((resolve, reject) => {
-      const body = JSON.stringify({ jsonrpc: '2.0', id: '0', method, params });
-      const req = client.request({
-        hostname: host,
-        port,
-        path: '/json_rpc',
-        method: 'POST',
-        rejectUnauthorized: true,
-        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
-        timeout: 8000
-      }, (res) => {
-        let data = '';
-        res.on('data', (chunk) => { data += chunk; });
-        res.on('end', () => {
-          try {
-            const parsed = JSON.parse(data);
-            if (parsed.error) reject(new Error(parsed.error.message || 'Erro Daemon RPC'));
-            else resolve(parsed.result || {});
-          } catch (e) {
-            reject(e);
-          }
-        });
+  async daemonRpc(method, params = {}, endpoint = this.endpoint, retry = true) {
+    const read = async () => {
+      const res = await fetch(endpoint.url + '/json_rpc', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({jsonrpc:'2.0',id:'0',method,params}),
+        signal:AbortSignal.timeout(retry ? TIMEOUT : 5000),
+        redirect:'error'
       });
-      req.on('error', reject);
-      req.on('timeout', () => { req.destroy(new Error('Timeout Daemon RPC')); });
-      req.write(body);
-      req.end();
-    });
+      if (!res.ok) { await res.body?.cancel(); throw httpError(res.status); }
+      const json=await res.json();
+      if (json.error || !json.result) throw new Error('Erro Daemon RPC');
+      return json.result;
+    };
+    return retry && ['get_info','get_block','get_block_header_by_height','get_block_headers_range','get_output_histogram'].includes(method)
+      ? readRetry(read) : read();
   }
 }
 

@@ -2,14 +2,26 @@ const { app, BrowserWindow, ipcMain, Menu, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const QRCode = require('qrcode');
-const { WalletBackend } = require('./wallet-backend');
+const { WalletBackend, parseDaemonEndpoint } = require('./wallet-backend');
+const { sortHistory } = require('./sync-core');
+const { loadSettings, saveSettings } = require('./daemon-config');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
 
+const { localeFor, t, errorKey } = require('./i18n');
+let settings;
 const backend = new WalletBackend();
 let mainWindow = null;
+let pollTimer;
+async function pollWallet() {
+  try {
+    if (await backend.rpc('poll_new_blocks') && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('wallet:scan-complete');
+    }
+  } catch { /* Transient failures retry on the next tick. */ }
+}
 
 function liaToAtomicString(amountStr) {
   const clean = String(amountStr).trim().replace(',', '.');
@@ -51,14 +63,21 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(async () => {
+  const directory = app.getPath('userData');
+  settings = loadSettings(directory, (raw) => parseDaemonEndpoint(raw).url, localeFor(app.getLocale()));
+  backend.configureDaemon(parseDaemonEndpoint(settings.daemonAddress));
   await backend.start();
   createWindow();
+  pollTimer=setInterval(pollWallet,20000);
+  pollTimer.unref();
 }).catch((err) => {
-  dialog.showErrorBox('LiAura Wallet não iniciou', err.message);
+  const locale = settings?.language ?? localeFor(app.getLocale());
+  dialog.showErrorBox(t(locale, 'startupError'), t(locale, errorKey(err)));
   app.quit();
 });
 
 app.on('window-all-closed', async () => {
+  clearInterval(pollTimer);
   await backend.stop();
   app.quit();
 });
@@ -81,8 +100,11 @@ ipcMain.handle('wallet:create', async (_e, { name, password }) => {
 ipcMain.handle('wallet:open', async (_e, { name, password }) => {
   if (!name || typeof name !== 'string') throw new Error('Selecione uma carteira');
   await backend.rpc('open_wallet', { filename: name, password: String(password || '') });
-  // Allow the UI to open immediately; refresh the wallet in the background.
-  setImmediate(() => backend.rpc('refresh').catch((err) => console.error('Wallet refresh failed:', err.message)));
+  const active=backend.wasmBackend?.currentWallet;
+  setImmediate(() => {
+    if(active && active!==backend.wasmBackend?.currentWallet) return;
+    backend.rpc('refresh').catch(()=>{});
+  });
   return true;
 });
 
@@ -95,7 +117,6 @@ ipcMain.handle('wallet:restore', async (_e, { name, seed, password, restoreHeigh
     restore_height: Math.max(0, parseInt(restoreHeight || '0', 10) || 0),
     language: 'English'
   });
-  await backend.rpc('refresh');
   return true;
 });
 
@@ -104,20 +125,23 @@ ipcMain.handle('wallet:close', async () => {
   return true;
 });
 
-ipcMain.handle('wallet:status', async () => {
-  const [bal, addr, height, transfers, nodeInfo] = await Promise.all([
-    backend.rpc('get_balance', { account_index: 0 }),
+ipcMain.handle('wallet:status', async (_e, {cached=false}={}) => {
+  const active=backend.wasmBackend?.currentWallet;
+  const bal=await backend.rpc('get_balance',{account_index:0,...(active ? {cached:cached===true} : {})});
+  if(active && active!==backend.wasmBackend?.currentWallet) throw new Error('Carteira mudou');
+  const [addr, height, transfers, nodeInfo] = await Promise.all([
     backend.rpc('get_address', { account_index: 0 }),
     backend.rpc('get_height'),
     backend.rpc('get_transfers', { in: true, out: true, pending: true, pool: true }),
-    backend.daemonRpc('get_info').catch(() => null)
+    backend.daemonRpc('get_info',{},undefined,false).catch(() => null)
   ]);
-  const allTx = [
+  if(active && active!==backend.wasmBackend?.currentWallet) throw new Error('Carteira mudou');
+  const allTx = sortHistory([
     ...(transfers.in || []),
     ...(transfers.out || []),
     ...(transfers.pending || []),
     ...(transfers.pool || [])
-  ].sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+  ]);
 
   return {
     balance: String(bal.balance ?? 0),
@@ -129,12 +153,14 @@ ipcMain.handle('wallet:status', async () => {
     nodeHeight: nodeInfo ? Number(nodeInfo.height) : null,
     nodeSynced: nodeInfo ? Boolean(nodeInfo.synchronized) : false,
     daemonAddress: backend.daemonAddress,
+    autoSyncActive:Boolean(active),
     transfers: allTx.map((t) => ({
       txid: t.txid,
       type: t.type,
       amount: String(t.amount ?? 0),
       fee: String(t.fee ?? 0),
-      height: Number(t.height || 0),
+      height: Number(t.block_height ?? t.height ?? 0),
+      subaddressIndex:Number(t.subaddress_index ?? t.subaddr_index?.minor ?? 0),
       confirmations: Number(t.confirmations || 0),
       timestamp: Number(t.timestamp || 0),
       locked: Boolean(t.locked)
@@ -162,19 +188,27 @@ ipcMain.handle('wallet:send', async (_e, { address, amountLia }) => {
     destinations: [{ amount, address: String(address).trim() }],
     do_not_relay: false
   });
-  return { txHash: res.tx_hash, fee: String(res.fee ?? 0) };
+  return {txHash:res.tx_hash,fee:String(res.fee ?? 0),historySaved:res.historySaved!==false};
 });
 
-ipcMain.handle('node:set', async (_e, { daemonAddress }) => {
-  const addr = String(daemonAddress || '').trim();
-  if (!addr) throw new Error('Informe o endereço do nó');
-  await backend.restart(addr);
-  const info = await backend.daemonRpc('get_info').catch(() => null);
-  if (info && info.mainnet === false) {
-    throw new Error('Nó incompatível: a LiAura Wallet V1.2 aceita apenas nós da Mainnet.');
-  }
-  return true;
+ipcMain.handle('node:get', () => backend.daemonAddress);
+
+ipcMain.handle('node:set', (_e, { daemonAddress }) =>
+  backend.setDaemon(daemonAddress, (address) => updateSettings({ daemonAddress: address })));
+
+function updateSettings(delta) {
+  const next = { ...settings, ...delta };
+  saveSettings(app.getPath('userData'), next);
+  settings = next;
+  return settings;
+}
+
+ipcMain.handle('settings:get', () => ({...settings, appVersion: app.getVersion()}));
+ipcMain.handle('settings:language', (_e, language) => {
+  if (!['en', 'pt-BR'].includes(language)) throw new Error('Invalid language');
+  return updateSettings({language}).language;
 });
+
 
 ipcMain.handle('node:info', async () => {
   return backend.daemonRpc('get_info');

@@ -112,7 +112,64 @@
     verifyActive();
     return {height,state,unspent,statuses};
   }
-  const api={TIMEOUT, readRetry, httpError, scan};
+
+  // Extra is a tagged binary stream; a byte 01 inside a nonce is not a pubkey tag.
+  function txPublicKeys(extra,count) {
+    if (typeof extra==='string' && /^(?:[0-9a-f]{2})*$/i.test(extra)) extra=extra.match(/../g)?.map(v=>parseInt(v,16)) || [];
+    if (!Array.isArray(extra) || extra.length>65536 || extra.some(v=>!Number.isInteger(v)||v<0||v>255)) return {};
+    let i=0, primary='', additional=[];
+    const take=n=>{
+      if(!Number.isSafeInteger(n)||n<0||n>extra.length-i) throw new Error('Invalid extra');
+      const data=extra.slice(i,i+n);i+=n;return data;
+    };
+    const varint=()=>{
+      let n=0;
+      for(let k=0;k<8;k++){
+        const [b]=take(1);n+=(b&127)*2**(7*k);
+        if (!(b&128)) return n;
+      }
+      throw new Error('Invalid extra varint');
+    };
+    const hex=data=>data.map(n=>n.toString(16).padStart(2,'0')).join('');
+    try {
+      while(i<extra.length) {
+        const [tag]=take(1);
+        if(tag===0) { if(extra.slice(i).some(b=>b!==0)) return {}; break; }
+        if(tag===1) { const key=hex(take(32)); if(!primary) primary=key; }
+        else if(tag===2 || tag===3 || tag===0xde) take(varint());
+        else if(tag===4) {
+          const n=varint();
+          if(n!==count || additional.length) return {};
+          for(let j=0;j<n;j++) additional.push(hex(take(32)));
+        } else break;
+      }
+      return {primary,additional};
+    } catch { return {}; }
+  }
+  function sortHistory(items) {
+    const pending=t=>t.in_pool===true || t.pending===true || ['pending','pool','mempool'].includes(t.type);
+    const height=t=>Number(t.block_height ?? t.height ?? 0)||0;
+    return [...items].sort((a,b)=>Number(pending(b))-Number(pending(a)) ||
+      (pending(a)&&pending(b)?0:height(b)-height(a)) ||
+      (Number(b.timestamp)||0)-(Number(a.timestamp)||0));
+  }
+  function createAutoSync({readHeight,isCurrent,isBusy,syncedHeight,refresh}) {
+    let running=false, stopped=false;
+    return {
+      stop() { stopped=true; },
+      async tick() {
+        if(stopped || running || !isCurrent() || isBusy()) return;
+        running=true;
+        try{
+          const res=await readHeight();
+          const height=res?.height;
+          if(Number.isSafeInteger(height) && height>=1 && height>syncedHeight() &&
+             !stopped && isCurrent() && !isBusy()) await refresh();
+        } finally { running=false; }
+      }
+    };
+  }
+  const api={TIMEOUT, readRetry, httpError, scan, txPublicKeys, sortHistory, createAutoSync};
   if (typeof module==='object' && module.exports) module.exports=api;
   else globalThis.LiauraSync=api;
 })();

@@ -1,0 +1,24 @@
+const assert=require('node:assert/strict');
+const {sortHistory,txPublicKeys,createAutoSync}=require('../sync-core');
+const primary=new Array(32).fill(5), additional=new Array(32).fill(8);
+assert.deepEqual(txPublicKeys([2,3,1,1,1,1,...primary,4,1,...additional],1),{primary:'05'.repeat(32),additional:['08'.repeat(32)]});
+assert.deepEqual(txPublicKeys([1,5],1),{});
+assert.deepEqual(txPublicKeys([1,...primary,4,2,...additional],1),{});
+const history=[{id:'old',block_height:10,timestamp:100},{id:'pending',type:'pending',timestamp:1},{id:'new',block_height:22,timestamp:0},{id:'pool',in_pool:true,timestamp:2},{id:'older',height:9}];
+assert.deepEqual(sortHistory(history).map(t=>t.id),['pool','pending','new','old','older']);
+assert.equal(history[0].id,'old');
+(async()=>{
+ let active=true,busy=false,local=7,remote=7,reads=0,runs=0,defer;
+ const auto=createAutoSync({readHeight:async()=>{reads++;if(defer) await defer;return{height:remote}},isCurrent:()=>active,isBusy:()=>busy,syncedHeight:()=>local,refresh:()=>{runs++;local=remote}});
+ busy=true;await auto.tick();assert.equal(reads,0);busy=false;
+ await auto.tick();assert.equal(runs,0);
+ let release;defer=new Promise(r=>{release=r});
+ remote=8;
+ const t=auto.tick();
+ await auto.tick();assert.equal(reads,2);
+ busy=true;release();await t;assert.equal(runs,0);
+ defer=null;busy=false;
+ await auto.tick();await auto.tick();assert.equal(runs,1);
+ active=false;remote=9;await auto.tick();assert.equal(runs,1);
+ console.log('PASS: history order, tx extra tags and lengths, poll deduplication, wallet-lock and in-flight-scan guards');
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -21,7 +21,7 @@ function applyLanguage(next) {
     });
   }
   $('open-wallet-select').querySelector('option[value=""]')?.replaceChildren(tr('noWallet'));
-  if (lastStatus) renderStatus(lastStatus);
+  if (lastStatus) { renderStatus(lastStatus); renderReceiveOptions(lastStatus); }
   for (const [id, [key, args]] of statusText) message(id, key, args);
 }
 
@@ -141,6 +141,9 @@ $('btn-lock-wallet').addEventListener('click', async () => {
   $('app-screen').classList.add('hidden');
   $('auth-screen').classList.remove('hidden');
   lastStatus = null;
+  dashboardEpoch++;
+  $('receive-selector').replaceChildren();
+  $('auto-sync-status').classList.add('hidden');
   loadWalletList();
 });
 
@@ -155,6 +158,7 @@ function renderStatus(st) {
   hint.classList.toggle('hidden', locked <= 0n || st.blocksToUnlock <= 0);
   hint.textContent = tr('maturity', { blocks: st.blocksToUnlock });
   $('home-address').textContent = st.address;
+  $('auto-sync-status').classList.toggle('hidden', !st.autoSyncActive);
   $('node-dot').classList.toggle('ok', st.nodeHeight !== null && st.nodeSynced);
   $('node-status-text').textContent = tr(st.nodeHeight === null ? 'nodeOffline' : st.nodeSynced ? 'nodeConnected' : 'nodeSyncing');
   $('node-height-text').textContent = tr('heightValue', {wallet: st.walletHeight, node: st.nodeHeight ?? '--'});
@@ -174,6 +178,7 @@ function renderStatus(st) {
     info.className = 'mono muted';
     const date = t.timestamp ? new Date(t.timestamp * 1000).toLocaleString(language) : '--';
     info.textContent = t.txid + ' • ' + date;
+    if (t.subaddressIndex>0) type.append(' • '+tr('subaddressNumber',{index:t.subaddressIndex}));
     summary.append(type, ' • ' + tr('txBlock', { height:t.height, count:t.confirmations }), document.createElement('br'), info);
     const amount = document.createElement('strong');
     amount.textContent = fmtLia(t.amount);
@@ -182,22 +187,52 @@ function renderStatus(st) {
   }));
 }
 
-async function refreshDashboard() {
+let dashboardEpoch=0, receiveEpoch=0;
+function renderReceiveOptions(st) {
+  const el=$('receive-selector');
+  const selected=el.value || '0';
+  const addresses=st.addresses.length?st.addresses:[{address:st.address,address_index:0}];
+  el.replaceChildren(...addresses.map(a=>new Option(a.address_index ? tr('subaddressNumber',{index:a.address_index}):tr('receiveAddress'), a.address_index)));
+  el.value=addresses.some(a=>String(a.address_index)===selected)?selected:'0';
+  const address=addresses.find(a=>String(a.address_index)===el.value)?.address;
+  if(address && $('receive-address').textContent!==address) showReceive(address);
+}
+async function showReceive(address) {
+  const epoch=++receiveEpoch, walletEpoch=dashboardEpoch;
+  $('receive-address').textContent=address;
+  $('receive-qr').removeAttribute('src');
   try {
-    const st = await window.liaura.getStatus();
-    lastStatus = st;
+    const qr=await window.liaura.makeQr(address);
+    if(epoch===receiveEpoch && walletEpoch===dashboardEpoch) $('receive-qr').src=qr;
+  } catch {}
+}
+$('receive-selector').addEventListener('change',()=>{
+  const address=lastStatus?.addresses.find(a=>String(a.address_index)===$('receive-selector').value)?.address;
+  if(address) showReceive(address);
+});
+async function refreshDashboard(cached=false) {
+  const epoch=dashboardEpoch;
+  const valid=()=>epoch===dashboardEpoch&&!$('app-screen').classList.contains('hidden');
+  try {
+    const st=await window.liaura.getStatus(cached===true);
+    if(!valid()) return;
+    lastStatus=st;
     statusText.delete('node-status-text');
     renderStatus(st);
-    $('receive-address').textContent = st.address;
-    $('receive-qr').src = await window.liaura.makeQr(st.address);
+    renderReceiveOptions(st);
   } catch {
-    message('node-status-text', 'syncError');
+    if(valid()) message('node-status-text','syncError');
   }
 }
+window.liaura.onScanComplete?.(()=>refreshDashboard(true));
 
 function enterApp() {
   $('auth-screen').classList.add('hidden');
   $('app-screen').classList.remove('hidden');
+  $('auto-sync-status').classList.remove('hidden');
+  dashboardEpoch++;
+  $('receive-address').textContent='';
+  $('receive-qr').removeAttribute('src');
   refreshDashboard();
 }
 
@@ -208,8 +243,9 @@ $('btn-copy-receive').addEventListener('click', () => navigator.clipboard.writeT
 $('btn-new-subaddr').addEventListener('click', async () => {
   try {
     const res = await window.liaura.createSubaddress(tr('subaddress'));
-    $('receive-address').textContent = res.address;
-    $('receive-qr').src = await window.liaura.makeQr(res.address);
+    await refreshDashboard(true);
+    $('receive-selector').value=String(res.address_index);
+    await showReceive(res.address);
     message('receive-feedback',null);
   } catch (e) { message('receive-feedback',failure(e)); }
 });
@@ -245,6 +281,7 @@ $('btn-confirm-send').addEventListener('click', async () => {
   try {
     const res = await window.liaura.sendLia($('send-address').value, $('send-amount').value);
     message('send-feedback','sent',()=>({hash:res.txHash,fee:fmtLia(res.fee)}));
+    if(res.historySaved===false) $('send-feedback').append(' '+tr('historySaveFailed'));
     refreshDashboard();
   } catch (e) {
     message('send-feedback','error',()=>({detail:tr(failure(e))}));

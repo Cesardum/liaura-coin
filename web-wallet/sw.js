@@ -1,15 +1,9 @@
-const CACHE_NAME = 'liaura-wallet-v44-subaddress';
-const CORE_ASSETS = [
-  '/wallet',
-  '/manifest.json',
-  '/crypto-liaura.bundle.js?v=v44',
-  '/liaura-signer.js?v=v44',
-  '/liaura-signer.wasm?v=v44',
-];
+const CACHE_NAME = 'liaura-wallet-v45-verified-subaddresses';
+const CORE_ASSETS = ['/wallet', '/manifest.json', '/v45-crypto-liaura.bundle.js', '/v45-liaura-signer.js', '/v45-liaura-signer.wasm', '/v45-sync-core-v43.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS.map((url) => new Request(url, { cache: 'reload' }))))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS.map(url => new Request(url, { cache: 'reload' }))))
   );
   self.skipWaiting();
 });
@@ -29,7 +23,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || event.request.url.includes('/api/')) return;
   const url = new URL(event.request.url);
-  if (['/wallet', '/wallet.html', '/crypto-liaura.bundle.js', '/liaura-signer.js', '/liaura-signer.wasm'].includes(url.pathname)) {
+  if (['/wallet', '/wallet.html', '/v45-crypto-liaura.bundle.js', '/v45-liaura-signer.js', '/v45-liaura-signer.wasm', '/v45-sync-core-v43.js'].includes(url.pathname)) {
     event.respondWith(
       fetch(event.request)
         .then((res) => {
