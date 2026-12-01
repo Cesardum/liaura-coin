@@ -88,7 +88,7 @@ async function parent(){
  try {
   let a=start();
   await until(()=>stopped,'desktop held at third batch');
-  const checkpoint=path.join(dir,'temp-126.liaura.json.sync');
+  const checkpoint=path.join(dir,'temp-126.liaura.json.sync.v127');
   assert.ok(fs.existsSync(checkpoint));
   const box=JSON.parse(fs.readFileSync(checkpoint,'utf8'));
   assert.ok(box.ciphertext && !box.syncedHeight);
@@ -133,7 +133,7 @@ async function parent(){
   await page.waitForSelector('#wallet-app:not(.hidden)');
   await page.evaluate(()=>{window.syncWallet();});
   await until(()=>stopped,'web held at third batch');
-  const state=await page.evaluate(()=>Object.entries(localStorage).find(([key])=>key.startsWith('liaura_scan_state_v43_'))?.[1]);
+  const state=await page.evaluate(()=>Object.entries(localStorage).find(([key])=>key.startsWith('liaura_scan_state_v44_'))?.[1]);
   assert.ok(JSON.parse(state).enc && !JSON.parse(state).syncedHeight);
   endpoint.closeAllConnections();
   // Close the page, not the browser context: the real localStorage survives.

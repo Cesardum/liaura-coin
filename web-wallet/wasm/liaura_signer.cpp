@@ -1,6 +1,10 @@
 #include <algorithm>
+#include <array>
+#include <map>
+#include <utility>
 #include <cerrno>
 #include <cctype>
+#include <cmath>
 #include <emscripten/bind.h>
 #include <string>
 #include <vector>
@@ -17,10 +21,16 @@ using namespace emscripten;
 
 static bool hex_to_bytes(const std::string& hex, uint8_t* out, size_t len) {
   if (hex.size() != len * 2) return false;
+  const auto nibble = [](unsigned char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
   for (size_t i = 0; i < len; ++i) {
-    unsigned int v = 0;
-    if (std::sscanf(hex.c_str() + i * 2, "%2x", &v) != 1) return false;
-    out[i] = static_cast<uint8_t>(v);
+    const int hi = nibble(hex[2 * i]), lo = nibble(hex[2 * i + 1]);
+    if (hi < 0 || lo < 0) return false;
+    out[i] = static_cast<uint8_t>((hi << 4) | lo);
   }
   return true;
 }
@@ -74,77 +84,156 @@ std::string scan_outputs(
          ",\"key_image\":\"" + ki_hex + "\"}";
 }
 
-std::string scan_outputs_rct(
-    std::string tx_pub_hex,
-    std::string out_pub_hex,
-    uint32_t output_index,
-    std::string view_sec_hex,
-    std::string spend_pub_hex,
-    std::string spend_sec_hex,
-    std::string ecdh_amount_hex
-) {
-  crypto::public_key tx_pub{}, out_pub{}, spend_pub{}, derived_pub{};
+// Matches the native wallet's SubAddr domain and little-endian account/child indices.
+constexpr uint32_t max_subaddress_index = 50;
+struct SubaddressLookahead {
+  std::array<crypto::public_key, max_subaddress_index + 1> ordered{};
+  std::map<std::string, uint32_t> by_spend;
+};
+
+static std::string pub_hex(const crypto::public_key& key) {
+  return bytes_to_hex(reinterpret_cast<const uint8_t*>(&key), 32);
+}
+
+static bool parse_secret(const std::string& hex, crypto::secret_key& sec) {
+  auto* bytes = reinterpret_cast<unsigned char*>(&sec);
+  return hex_to_bytes(hex, bytes, 32) && sc_check(bytes) == 0 && sc_isnonzero(bytes);
+}
+
+static const SubaddressLookahead& subaddress_lookahead(
+    const crypto::secret_key& view, const crypto::public_key& spend) {
+  // Single-wallet module-local cache, indexed by a fingerprint rather than a retained secret.
+  static SubaddressLookahead cache;
+  static crypto::hash cache_id{};
+  static bool initialized = false;
+  uint8_t material[64]{};
+  std::memcpy(material, &view, 32);
+  std::memcpy(material + 32, &spend, 32);
+  crypto::hash id{};
+  crypto::cn_fast_hash(material, sizeof(material), id);
+  memwipe(material, sizeof(material));
+  if (initialized && std::memcmp(&id, &cache_id, sizeof(id)) == 0) return cache;
+
+  hw::core::device_default hwdev;
+  SubaddressLookahead next;
+  next.ordered[0] = spend;
+  next.by_spend.emplace(pub_hex(spend), 0);
+  for (uint32_t i = 1; i <= max_subaddress_index; ++i) {
+    const crypto::secret_key m = hwdev.get_subaddress_secret_key(view, {0, i});
+    next.ordered[i] = rct::rct2pk(rct::addKeys(rct::pk2rct(spend), rct::scalarmultBase(rct::sk2rct(m))));
+    next.by_spend.emplace(pub_hex(next.ordered[i]), i);
+  }
+  cache = std::move(next);
+  cache_id = id;
+  initialized = true;
+  return cache;
+}
+
+static crypto::secret_key subaddress_spend_secret(
+    const crypto::secret_key& view, const crypto::secret_key& spend, uint32_t index) {
+  if (index == 0) return spend;
+  hw::core::device_default hwdev;
+  const crypto::secret_key m = hwdev.get_subaddress_secret_key(view, {0, index});
+  crypto::secret_key result{};
+  hwdev.sc_secret_add(result, spend, m);
+  return result;
+}
+
+std::string make_subaddresses(std::string view_sec_hex, std::string spend_pub_hex) {
+  crypto::secret_key view{};
+  crypto::public_key spend{};
+  if (!parse_secret(view_sec_hex, view) ||
+      !hex_to_bytes(spend_pub_hex, reinterpret_cast<uint8_t*>(&spend), 32) ||
+      !crypto::check_key(spend)) return R"({"ok":false,"error":"invalid_account_keys"})";
+  const auto& lookahead = subaddress_lookahead(view, spend);
+  std::string result = R"({"ok":true,"addresses":[)";
+  for (uint32_t i = 0; i <= max_subaddress_index; ++i) {
+    const auto& d = lookahead.ordered[i];
+    crypto::public_key c{};
+    if (i == 0) {
+      if (!crypto::secret_key_to_public_key(view, c)) return R"({"ok":false,"error":"invalid_view_key"})";
+    } else {
+      c = rct::rct2pk(rct::scalarmultKey(rct::pk2rct(d), rct::sk2rct(view)));
+    }
+    if (i) result += ',';
+    result += R"({"index":)" + std::to_string(i) + R"(,"publicSpendKey":")" + pub_hex(d) +
+              R"(","publicViewKey":")" + pub_hex(c) + R"("})";
+  }
+  return result + "]}";
+}
+
+std::string scan_output_v127(
+    std::string tx_pub_hex, std::string out_pub_hex, uint32_t output_index,
+    std::string view_sec_hex, std::string spend_pub_hex, std::string spend_sec_hex,
+    std::string ecdh_amount_hex, std::string additional_tx_pub_hex) {
+  crypto::public_key out_pub{}, spend_pub{}, candidate{};
   crypto::secret_key view_sec{}, spend_sec{}, out_sec{};
+  if (!hex_to_bytes(out_pub_hex, reinterpret_cast<uint8_t*>(&out_pub), 32) ||
+      !parse_secret(view_sec_hex, view_sec) ||
+      !hex_to_bytes(spend_pub_hex, reinterpret_cast<uint8_t*>(&spend_pub), 32) ||
+      !crypto::check_key(spend_pub)) return R"({"ok":false,"error":"invalid_account_or_output_key"})";
+
+  const auto& lookahead = subaddress_lookahead(view_sec, spend_pub);
   crypto::key_derivation derivation{};
-  crypto::key_image ki{};
+  bool derivation_valid = false;
+  for (const auto* tx_hex : {&tx_pub_hex, &additional_tx_pub_hex}) {
+    if (tx_hex->empty() || (tx_hex == &additional_tx_pub_hex && *tx_hex == tx_pub_hex)) continue;
+    crypto::public_key tx_pub{};
+    if (!hex_to_bytes(*tx_hex, reinterpret_cast<uint8_t*>(&tx_pub), 32) ||
+        !crypto::generate_key_derivation(tx_pub, view_sec, derivation)) continue;
+    derivation_valid = true;
+    if (!crypto::derive_subaddress_public_key(out_pub, derivation, output_index, candidate)) continue;
+    const auto match = lookahead.by_spend.find(pub_hex(candidate));
+    if (match == lookahead.by_spend.end()) continue;
+    const uint32_t minor = match->second;
 
-  if (!hex_to_bytes(tx_pub_hex, reinterpret_cast<uint8_t*>(&tx_pub), 32) ||
-      !hex_to_bytes(out_pub_hex, reinterpret_cast<uint8_t*>(&out_pub), 32) ||
-      !hex_to_bytes(view_sec_hex, reinterpret_cast<uint8_t*>(&view_sec), 32) ||
-      !hex_to_bytes(spend_pub_hex, reinterpret_cast<uint8_t*>(&spend_pub), 32)) {
-    return "{\"ok\":false,\"error\":\"invalid_hex\"}";
-  }
-
-  if (!crypto::generate_key_derivation(tx_pub, view_sec, derivation)) {
-    return "{\"ok\":false,\"error\":\"derivation_failed\"}";
-  }
-  if (!crypto::derive_public_key(derivation, output_index, spend_pub, derived_pub)) {
-    return "{\"ok\":false,\"error\":\"derive_pub_failed\"}";
-  }
-
-  bool mine = (std::memcmp(&derived_pub, &out_pub, 32) == 0);
-  std::string ki_hex = "";
-  std::string decrypted_amount_str = "0";
-  bool amount_ok = false;
-
-  if (mine) {
-    if (hex_to_bytes(spend_sec_hex, reinterpret_cast<uint8_t*>(&spend_sec), 32)) {
-      crypto::derive_secret_key(derivation, output_index, spend_sec, out_sec);
+    std::string ki_hex;
+    if (!spend_sec_hex.empty()) {
+      if (!parse_secret(spend_sec_hex, spend_sec)) return R"({"ok":false,"error":"invalid_spend_secret"})";
+      const crypto::secret_key sub_spend = subaddress_spend_secret(view_sec, spend_sec, minor);
+      crypto::derive_secret_key(derivation, output_index, sub_spend, out_sec);
+      crypto::public_key verified{};
+      if (!crypto::secret_key_to_public_key(out_sec, verified) || std::memcmp(&verified, &out_pub, 32) != 0)
+        return R"({"ok":false,"error":"inconsistent_spend_secret"})";
+      crypto::key_image ki{};
       crypto::generate_key_image(out_pub, out_sec, ki);
       ki_hex = bytes_to_hex(reinterpret_cast<const uint8_t*>(&ki), 32);
     }
 
-    if (ecdh_amount_hex.size() >= 16) {
-      uint8_t ecdh_bytes[8]{};
-      if (hex_to_bytes(ecdh_amount_hex.substr(0, 16), ecdh_bytes, 8)) {
-        crypto::ec_scalar scalar{};
-        crypto::derivation_to_scalar(derivation, output_index, scalar);
-        uint8_t buf[38]{};
-        std::memcpy(buf, "amount", 6);
-        std::memcpy(buf + 6, scalar.data, 32);
-        crypto::hash h{};
-        crypto::cn_fast_hash(buf, sizeof(buf), h);
-        uint64_t mask = 0;
-        uint64_t enc = 0;
-        for (int i = 0; i < 8; ++i) {
-          mask |= (static_cast<uint64_t>(static_cast<uint8_t>(h.data[i])) << (8 * i));
-          enc |= (static_cast<uint64_t>(ecdh_bytes[i]) << (8 * i));
-        }
-        uint64_t amount = enc ^ mask;
-        decrypted_amount_str = std::to_string(amount);
-        amount_ok = true;
-      }
+    uint8_t encoded[8]{};
+    bool amount_ok = ecdh_amount_hex.size() >= 16 &&
+                     hex_to_bytes(ecdh_amount_hex.substr(0, 16), encoded, sizeof(encoded));
+    uint64_t amount = 0;
+    if (amount_ok) {
+      crypto::ec_scalar scalar{};
+      crypto::derivation_to_scalar(derivation, output_index, scalar);
+      uint8_t buf[38]{};
+      std::memcpy(buf, "amount", 6);
+      std::memcpy(buf + 6, scalar.data, 32);
+      crypto::hash h{};
+      crypto::cn_fast_hash(buf, sizeof(buf), h);
+      for (size_t i = 0; i < sizeof(encoded); ++i)
+        amount |= static_cast<uint64_t>(encoded[i] ^ static_cast<uint8_t>(h.data[i])) << (8 * i);
     }
+    return R"({"ok":true,"mine":true,"subaddress_index":)" + std::to_string(minor) +
+           R"(,"tx_pub_hex":")" + pub_hex(tx_pub) + R"(","key_image":")" + ki_hex +
+           R"(","amount_ok":)" + (amount_ok ? "true" : "false") +
+           R"(,"decrypted_amount":")" + std::to_string(amount) + R"("})";
   }
+  if (!derivation_valid) return R"({"ok":false,"error":"derivation_failed"})";
+  return R"({"ok":true,"mine":false,"key_image":"","amount_ok":false,"decrypted_amount":"0"})";
+}
 
-  return std::string("{\"ok\":true,\"mine\":") + (mine ? "true" : "false") +
-         ",\"key_image\":\"" + ki_hex + "\"" +
-         ",\"amount_ok\":" + (amount_ok ? "true" : "false") +
-         ",\"decrypted_amount\":\"" + decrypted_amount_str + "\"}";
+std::string scan_outputs_rct(
+    std::string tx_pub_hex, std::string out_pub_hex, uint32_t output_index,
+    std::string view_sec_hex, std::string spend_pub_hex, std::string spend_sec_hex,
+    std::string ecdh_amount_hex) {
+  return scan_output_v127(tx_pub_hex, out_pub_hex, output_index, view_sec_hex,
+                          spend_pub_hex, spend_sec_hex, ecdh_amount_hex, "");
 }
 
 // Constrói e assina uma cryptonote::transaction v2 com rct::genRctSimple (CLSAG + Bulletproofs)
-std::string build_signed_tx(
+static std::string build_signed_tx_impl(
     std::string source_tx_pub_hex,
     uint32_t real_out_idx,
     std::string sender_view_sec_hex,
@@ -158,15 +247,17 @@ std::string build_signed_tx(
     uint64_t out_amount,
     uint64_t fee_atomic,
     std::string decoys_csv,
-    int is_coinbase
+    int is_coinbase,
+    uint32_t source_subaddress_index,
+    bool dest_is_subaddress
 ) {
   crypto::public_key source_tx_pub{}, in_pub{}, dest_pub{};
   crypto::secret_key sender_view_sec{}, sender_spend_sec{}, in_sec{}, in_scalar{};
   crypto::key_derivation in_deriv{};
   crypto::public_key sender_view_pub{}, sender_spend_pub{}, dest_view_pub{};
   if (!hex_to_bytes(source_tx_pub_hex, reinterpret_cast<uint8_t*>(&source_tx_pub), 32) ||
-      !hex_to_bytes(sender_view_sec_hex, reinterpret_cast<uint8_t*>(&sender_view_sec), 32) ||
-      !hex_to_bytes(sender_spend_sec_hex, reinterpret_cast<uint8_t*>(&sender_spend_sec), 32) ||
+      !parse_secret(sender_view_sec_hex, sender_view_sec) ||
+      !parse_secret(sender_spend_sec_hex, sender_spend_sec) ||
       !hex_to_bytes(sender_view_pub_hex, reinterpret_cast<uint8_t*>(&sender_view_pub), 32) ||
       !hex_to_bytes(sender_spend_pub_hex, reinterpret_cast<uint8_t*>(&sender_spend_pub), 32) ||
       !hex_to_bytes(dest_view_pub_hex, reinterpret_cast<uint8_t*>(&dest_view_pub), 32) ||
@@ -174,18 +265,37 @@ std::string build_signed_tx(
     return "{\"ok\":false,\"error\":\"invalid_hex\"}";
   }
 
+  if (source_subaddress_index > max_subaddress_index) return R"({"ok":false,"error":"subaddress_index_out_of_range"})";
+  if (!out_amount || out_amount > in_amount || fee_atomic > in_amount - out_amount)
+    return R"({"ok":false,"error":"invalid_amount_or_fee"})";
+  crypto::public_key expected_view{}, expected_spend{};
+  if (!crypto::secret_key_to_public_key(sender_view_sec, expected_view) ||
+      !crypto::secret_key_to_public_key(sender_spend_sec, expected_spend) ||
+      std::memcmp(&expected_view, &sender_view_pub, 32) != 0 ||
+      std::memcmp(&expected_spend, &sender_spend_pub, 32) != 0)
+    return R"({"ok":false,"error":"inconsistent_sender_keys"})";
+  if (!crypto::check_key(dest_pub) || !crypto::check_key(dest_view_pub))
+    return R"({"ok":false,"error":"invalid_destination_key"})";
+
   cryptonote::transaction tx;
   tx.version = 2;
   tx.unlock_time = 0;
   crypto::secret_key tx_sec = rct::rct2sk(rct::skGen());
   crypto::public_key tx_pub{};
-  crypto::secret_key_to_public_key(tx_sec, tx_pub);
+  // One external destination, while own change is excluded from native destination classification.
+  // Standard: R = rG. Subaddress (C,D): R = rD so aR = rC for the recipient.
+  if (dest_is_subaddress) tx_pub = rct::rct2pk(rct::scalarmultKey(rct::pk2rct(dest_pub), rct::sk2rct(tx_sec)));
+  else if (!crypto::secret_key_to_public_key(tx_sec, tx_pub))
+    return R"({"ok":false,"error":"tx_public_key_failed"})";
   cryptonote::add_tx_pub_key_to_extra(tx, tx_pub);
 
-  crypto::generate_key_derivation(source_tx_pub, sender_view_sec, in_deriv);
+  const auto& lookahead = subaddress_lookahead(sender_view_sec, sender_spend_pub);
+  const crypto::secret_key input_spend = subaddress_spend_secret(sender_view_sec, sender_spend_sec, source_subaddress_index);
+  if (!crypto::generate_key_derivation(source_tx_pub, sender_view_sec, in_deriv) ||
+      !crypto::derive_public_key(in_deriv, real_out_idx, lookahead.ordered[source_subaddress_index], in_pub))
+    return R"({"ok":false,"error":"input_derivation_failed"})";
   crypto::derivation_to_scalar(in_deriv, real_out_idx, in_scalar);
-  crypto::derive_public_key(in_deriv, real_out_idx, sender_spend_pub, in_pub);
-  crypto::derive_secret_key(in_deriv, real_out_idx, sender_spend_sec, in_sec);
+  crypto::derive_secret_key(in_deriv, real_out_idx, input_spend, in_sec);
   crypto::key_image ki{};
   crypto::generate_key_image(in_pub, in_sec, ki);
   struct RingMember { uint64_t idx; rct::ctkey pk; bool is_real; };
@@ -245,8 +355,9 @@ std::string build_signed_tx(
 
   crypto::key_derivation d0{};
   crypto::public_key out_pk_0{};
-  crypto::generate_key_derivation(dest_view_pub, tx_sec, d0);
-  crypto::derive_public_key(d0, 0, dest_pub, out_pk_0);
+  if (!crypto::generate_key_derivation(dest_view_pub, tx_sec, d0) ||
+      !crypto::derive_public_key(d0, 0, dest_pub, out_pk_0))
+    return "{\"ok\":false,\"error\":\"destination_derivation_failed\"}";
 
   cryptonote::txout_to_tagged_key txout0{};
   txout0.key = out_pk_0;
@@ -256,15 +367,16 @@ std::string build_signed_tx(
   vout0.target = txout0;
   tx.vout.push_back(vout0);
 
-  uint64_t change_amount = (in_amount > out_amount + fee_atomic) ? (in_amount - out_amount - fee_atomic) : 0;
+  const uint64_t change_amount = in_amount - out_amount - fee_atomic;
   rct::keyV destinations{rct::pk2rct(out_pk_0)};
   std::vector<uint64_t> amounts{out_amount};
 
   crypto::public_key out_pk_1{};
+  crypto::key_derivation d1{};
   if (change_amount > 0) {
-    crypto::key_derivation d1{};
-    crypto::generate_key_derivation(sender_view_pub, tx_sec, d1);
-    crypto::derive_public_key(d1, 1, sender_spend_pub, out_pk_1);
+    if (!crypto::generate_key_derivation(tx_pub, sender_view_sec, d1) ||
+        !crypto::derive_public_key(d1, 1, sender_spend_pub, out_pk_1))
+      return "{\"ok\":false,\"error\":\"change_derivation_failed\"}";
     cryptonote::txout_to_tagged_key txout1{};
     txout1.key = out_pk_1;
     crypto::derive_view_tag(d1, 1, txout1.view_tag);
@@ -293,10 +405,8 @@ std::string build_signed_tx(
   crypto::derivation_to_scalar(d0, 0, ak0);
   amount_keys.push_back(rct::sk2rct(ak0));
   if (change_amount > 0) {
-    crypto::key_derivation d1_ak{};
-    crypto::generate_key_derivation(sender_view_pub, tx_sec, d1_ak);
     crypto::secret_key ak1{};
-    crypto::derivation_to_scalar(d1_ak, 1, ak1);
+    crypto::derivation_to_scalar(d1, 1, ak1);
     amount_keys.push_back(rct::sk2rct(ak1));
   }
   rct::ctkeyV outSk;
@@ -319,10 +429,8 @@ std::string build_signed_tx(
       hwdev
   );
 
-  std::string blob = cryptonote::tx_to_blob(tx);
-  crypto::hash tx_hash = cryptonote::get_transaction_hash(tx);
-  } catch (const std::exception& e) {
-    return std::string("{\"ok\":false,\"error\":\"") + e.what() + "\"}";
+  } catch (const std::exception&) {
+    return "{\"ok\":false,\"error\":\"ringct_signing_failed\"}";
   }
   std::string blob = cryptonote::t_serializable_object_to_blob(tx);
   crypto::hash tx_hash = cryptonote::get_transaction_hash(tx);
@@ -334,10 +442,46 @@ std::string build_signed_tx(
          bytes_to_hex(reinterpret_cast<const uint8_t*>(&tx_hash), 32) + "\"}";
 }
 
+// Use JavaScript Number at the Embind boundary, but never accept a rounded
+// amount or index. Internally the native transaction math is strictly uint64_t.
+static bool exact_uint64(double n) {
+  return std::isfinite(n) && n >= 0 && n <= 9007199254740991.0 && std::floor(n) == n;
+}
+
+std::string build_signed_tx_v127(
+    std::string source_tx_pub_hex, uint32_t real_out_idx, std::string sender_view_sec_hex,
+    std::string sender_spend_sec_hex, double real_global_index, double in_amount,
+    std::string sender_view_pub_hex, std::string sender_spend_pub_hex, std::string dest_view_pub_hex,
+    std::string dest_spend_pub_hex, double out_amount, double fee_atomic, std::string decoys_csv,
+    int is_coinbase, uint32_t source_subaddress_index, bool dest_is_subaddress) {
+  if (!exact_uint64(real_global_index) || !exact_uint64(in_amount) ||
+      !exact_uint64(out_amount) || !exact_uint64(fee_atomic))
+    return R"({"ok":false,"error":"integer_outside_js_safe_range"})";
+  return build_signed_tx_impl(source_tx_pub_hex, real_out_idx, sender_view_sec_hex,
+      sender_spend_sec_hex, static_cast<uint64_t>(real_global_index), static_cast<uint64_t>(in_amount),
+      sender_view_pub_hex, sender_spend_pub_hex, dest_view_pub_hex, dest_spend_pub_hex,
+      static_cast<uint64_t>(out_amount), static_cast<uint64_t>(fee_atomic), decoys_csv,
+      is_coinbase, source_subaddress_index, dest_is_subaddress);
+}
+
+std::string build_signed_tx(
+    std::string source_tx_pub_hex, uint32_t real_out_idx, std::string sender_view_sec_hex,
+    std::string sender_spend_sec_hex, double real_global_index, double in_amount,
+    std::string sender_view_pub_hex, std::string sender_spend_pub_hex, std::string dest_view_pub_hex,
+    std::string dest_spend_pub_hex, double out_amount, double fee_atomic, std::string decoys_csv,
+    int is_coinbase) {
+  return build_signed_tx_v127(source_tx_pub_hex, real_out_idx, sender_view_sec_hex,
+      sender_spend_sec_hex, real_global_index, in_amount, sender_view_pub_hex, sender_spend_pub_hex,
+      dest_view_pub_hex, dest_spend_pub_hex, out_amount, fee_atomic, decoys_csv, is_coinbase, 0, false);
+}
+
 EMSCRIPTEN_BINDINGS(liaura_signer) {
   function("scan_outputs", &scan_outputs);
   function("scan_outputs_rct", &scan_outputs_rct);
   function("build_signed_tx", &build_signed_tx);
+  function("make_subaddresses", &make_subaddresses);
+  function("scan_output_v127", &scan_output_v127);
+  function("build_signed_tx_v127", &build_signed_tx_v127);
 }
 
 namespace epee {

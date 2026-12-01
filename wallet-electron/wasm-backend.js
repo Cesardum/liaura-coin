@@ -3,7 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { pathToFileURL } = require('node:url');
 const { DEFAULT_DAEMON_URL } = require('./daemon-config');
-const { scan, readRetry, httpError, TIMEOUT } = require('./sync-core');
+const { scan, readRetry, httpError, TIMEOUT, txPublicKeys } = require('./sync-core');
 const HEX64 = /^[0-9a-f]{64}$/i;
 const ATOMIC_LIMIT = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -17,6 +17,7 @@ class WasmWalletBackend {
     this.signer = null;
     this.cachedHeight = 0;
     this.utxos = [];
+    this.received = [];
   }
 
   resetDaemonCache() {
@@ -25,6 +26,7 @@ class WasmWalletBackend {
     }
     this.cachedHeight = 0;
     this.utxos = [];
+    this.received = [];
   }
 
   async init() {
@@ -43,7 +45,7 @@ class WasmWalletBackend {
         const createSigner = require(signerPath);
         const wasmBinary = fs.readFileSync(path.join(wasmDir, 'liaura-signer.wasm'));
         const mod = await createSigner({ wasmBinary });
-        if (typeof mod.build_signed_tx !== 'function' || typeof mod.scan_outputs_rct !== 'function') throw new Error('Interface do assinador WASM incompatível');
+        if (['build_signed_tx_v127','scan_output_v127','make_subaddresses'].some(k=>typeof mod[k]!=='function')) throw new Error('Interface do assinador WASM incompatível');
         this.signer = mod;
       }
     }
@@ -134,7 +136,7 @@ class WasmWalletBackend {
   }
 
   _loadCheckpoint(wallet) {
-    const file=wallet.file+'.sync';
+    const file=wallet.file+'.sync.v127';
     let raw;
     try { raw=fs.readFileSync(file,'utf8'); }
     catch (error) { if (error.code==='ENOENT') return null; throw error; }
@@ -145,7 +147,7 @@ class WasmWalletBackend {
 
   _saveCheckpoint(wallet,state) {
     if (this.currentWallet!==wallet) throw new Error('A carteira mudou durante a sincronização');
-    const file=wallet.file+'.sync';
+    const file=wallet.file+'.sync.v127';
     const tmp=file+'.'+crypto.randomUUID()+'.tmp';
     try {
       const fd=fs.openSync(tmp,'wx',0o600);
@@ -170,23 +172,22 @@ class WasmWalletBackend {
       verifyActive:assertActive,
       inspect:(row)=>{
         const tx=JSON.parse(row.as_json);
-        const extra=tx.extra || [];
-        const idx=Array.isArray(extra)?extra.indexOf(1):-1;
-        const txPubHex=idx>=0?Buffer.from(extra.slice(idx+1,idx+33)).toString('hex'):'';
-        if (!HEX64.test(txPubHex)) return [];
+        const {primary,additional}=txPublicKeys(tx.extra,tx.vout?.length);
+        if (!HEX64.test(primary||'')) return [];
         const coinbase=tx.vin?.[0]?.gen!=null;
         const found=[];
         for (let j=0;j<(tx.vout||[]).length;j++) {
           const out=tx.vout[j],key=out.target?.tagged_key?.key || out.target?.key || '';
           if (!HEX64.test(key)) continue;
           const ecdh=tx.rct_signatures?.ecdhInfo?.[j]?.amount || '';
-          const sc=JSON.parse(this.signer.scan_outputs_rct(txPubHex,key,j,data.privateViewKey,data.publicSpendKey,data.privateSpendKey,ecdh));
+          const sc=JSON.parse(this.signer.scan_output_v127(primary,key,j,data.privateViewKey,data.publicSpendKey,data.privateSpendKey,ecdh,additional[j]||''));
+          const txPubHex=sc.tx_pub_hex || primary;
           if (sc.ok!==true || !sc.mine) continue;
           if (!coinbase && !sc.amount_ok) throw new Error('Não foi possível decodificar valor RingCT recebido');
           const amount=BigInt(coinbase?out.amount:sc.decrypted_amount);
           const globalIndex=row.output_indices?.[j];
           if (!HEX64.test(sc.key_image || '') || !Number.isSafeInteger(globalIndex) || globalIndex<0) throw new Error('Metadados de saída recebida incompletos');
-          if (amount>0n) found.push({amount:amount.toString(),keyImage:sc.key_image,globalIndex,outputIndex:j,txPubHex,coinbase,height:row.block_height,unlockTime:Number(tx.unlock_time||0),txHash:row.tx_hash});
+          if (amount>0n) found.push({amount:amount.toString(),keyImage:sc.key_image,globalIndex,outputIndex:j,txPubHex,coinbase,height:row.block_height,unlockTime:Number(tx.unlock_time||0),txHash:row.tx_hash,subaddressIndex:sc.subaddress_index});
         }
         return found;
       }
@@ -194,6 +195,50 @@ class WasmWalletBackend {
     assertActive();
     this.cachedHeight=result.height;
     this.utxos=result.unspent.map(u=>({...u,amount:BigInt(u.amount)}));
+    this.received=result.state.outputs;
+    await this._confirmOutgoing(wallet);
+    assertActive();
+  }
+
+  async _confirmOutgoing(wallet) {
+    const pending=(wallet.data.transfers||[]).filter(t=>t.type==='pending');
+    if (!pending.length) return;
+    const hashes=new Set(pending.map(t=>t.txid));
+    const ids=[...hashes],confirmed=new Map();
+    for(let i=0;i<ids.length;i+=50) {
+      const res=await this._daemonPost('/get_transactions',{txs_hashes:ids.slice(i,i+50),decode_as_json:false}).catch(()=>null);
+      if(this.currentWallet!==wallet) return;
+      if(res?.status==='OK' && Array.isArray(res.txs)) for(const t of res.txs) {
+        if(hashes.has(t.tx_hash)&&t.in_pool===false&&Number.isSafeInteger(t.block_height)&&t.block_height>0&&t.block_height<this.cachedHeight) confirmed.set(t.tx_hash,t.block_height);
+      }
+    }
+    if (confirmed.size) this._updateWallet(wallet,{transfers:wallet.data.transfers.map(t=>confirmed.has(t.txid)?{...t,type:'out',height:confirmed.get(t.txid)}:t)});
+  }
+
+  _updateWallet(wallet,delta) {
+    if (this.currentWallet!==wallet) throw new Error('A carteira mudou durante a operação');
+    const data={...wallet.data,...delta};
+    const temp=wallet.file+'.'+crypto.randomUUID()+'.tmp';
+    try {
+      const fd=fs.openSync(temp,'wx',0o600);
+      try {fs.writeFileSync(fd,JSON.stringify(this._encryptWallet(data,wallet.password)));fs.fsyncSync(fd);}
+      finally {fs.closeSync(fd);}
+      fs.renameSync(temp,wallet.file);
+    } finally {if(fs.existsSync(temp)) fs.unlinkSync(temp);}
+    wallet.data=data;
+  }
+
+  async pollNewBlocks() {
+    const wallet=this.currentWallet;
+    if(!wallet || !this.signer || wallet.sync || wallet.polling) return false;
+    wallet.polling=true;
+    try {
+      const info=await this._daemonPost('/get_height',{});
+      if(this.currentWallet!==wallet || wallet.sync || info.status!=='OK' ||
+          !Number.isSafeInteger(info.height) || info.height<=this.cachedHeight) return false;
+      await this._syncOutputs();
+      return this.currentWallet===wallet;
+    } finally {wallet.polling=false;}
   }
 
   async _decoys(input) {
@@ -250,8 +295,8 @@ class WasmWalletBackend {
         };
         fs.mkdirSync(this.walletDir, { recursive: true });
         fs.writeFileSync(file, JSON.stringify(this._encryptWallet(walletData, password), null, 2), {mode:0o600,flag:'wx'});
-        this.utxos = [];
-        fs.rmSync(file+'.sync',{force:true});
+        this.resetDaemonCache();
+        fs.rmSync(file+'.sync.v127',{force:true});
         this.currentWallet = { file, password, data: walletData };
         return {};
       }
@@ -263,7 +308,7 @@ class WasmWalletBackend {
         const env = JSON.parse(fs.readFileSync(file, 'utf8'));
         const data = this._decryptWallet(env, password);
         if (!/^Rk/.test(data.address || '') || !data.privateSpendKey) throw new Error('Carteira desktop legada incompatível. Não use o endereço gerado pela v1.2.3.');
-        this.utxos = [];
+        this.resetDaemonCache();
         this.currentWallet = { file, password, data };
         return {};
       }
@@ -288,8 +333,8 @@ class WasmWalletBackend {
         };
         fs.mkdirSync(this.walletDir, { recursive: true });
         fs.writeFileSync(file, JSON.stringify(this._encryptWallet(walletData, password), null, 2), {mode:0o600,flag:'wx'});
-        this.utxos = [];
-        fs.rmSync(file+'.sync',{force:true});
+        this.resetDaemonCache();
+        fs.rmSync(file+'.sync.v127',{force:true});
         this.currentWallet = { file, password, data: walletData };
         return { address: derived.address, info: 'Carteira restaurada via motor WASM' };
       }
@@ -297,7 +342,7 @@ class WasmWalletBackend {
       case 'close_wallet':
       case 'stop_wallet':
         this.currentWallet = null;
-        this.utxos = [];
+        this.resetDaemonCache();
         return {};
 
       case 'get_address':
@@ -307,13 +352,22 @@ class WasmWalletBackend {
           addresses: this.currentWallet.data.subaddresses,
         };
 
-      case 'get_height': {
-        try {
-          const info = await this.daemonRpc('get_info');
-          this.cachedHeight = info.height || this.cachedHeight;
-        } catch {}
-        return { height: this.cachedHeight };
+      case 'create_address': {
+        const wallet=this.currentWallet;
+        if(!wallet || Number(params.account_index||0)!==0) throw new Error('Nenhuma carteira aberta');
+        const data=wallet.data;
+        const index=Math.max(0,...data.subaddresses.map(a=>a.address_index))+1;
+        if(index>50) throw new Error('Limite de 50 subendereços');
+        const result=JSON.parse(this.signer.make_subaddresses(data.privateViewKey,data.publicSpendKey));
+        const keys=result.addresses?.find(a=>a.index===index);
+        if(!result.ok || !keys) throw new Error('Falha ao derivar subendereço');
+        const address=this.cryptoLib.encodeSubaddress(keys.publicSpendKey,keys.publicViewKey);
+        this._updateWallet(wallet,{subaddresses:[...data.subaddresses,{address,label:String(params.label||''),address_index:index}]});
+        return {address,address_index:index};
       }
+
+      case 'get_height':
+        return {height:this.cachedHeight};
 
       case 'refresh':
         await this._syncOutputs();
@@ -321,7 +375,7 @@ class WasmWalletBackend {
 
       case 'get_balance': {
         if (!this.currentWallet) throw new Error('Nenhuma carteira aberta');
-        await this._syncOutputs();
+        if (!params.cached) await this._syncOutputs();
         const total = this.utxos.reduce((acc, u) => acc + u.amount, 0n);
         const unlocked = this.utxos.filter(u=>this._isUnlocked(u)).reduce((acc,u)=>acc+u.amount,0n);
         return {
@@ -334,10 +388,13 @@ class WasmWalletBackend {
       case 'get_transfers':
         if (!this.currentWallet) throw new Error('Nenhuma carteira aberta');
         return {
-          in: this.utxos.map((u) => ({
+          in: this.received.map((u) => ({
             txid: u.txHash,
             amount: u.amount.toString(),
             height: u.height,
+            block_height:u.height,
+            subaddress_index:u.subaddressIndex ?? 0,
+            confirmations:Math.max(0,this.cachedHeight-u.height),
             type: 'in',
           })),
           out: this.currentWallet.data.transfers || [],
@@ -359,6 +416,9 @@ class WasmWalletBackend {
         const amount=BigInt(dest.amount), fee=10000000000n;
         if (amount<=0n || amount+fee>ATOMIC_LIMIT) throw new Error('Valor fora do limite seguro');
         const to=this.cryptoLib.decodeAddress(dest.address);
+        if(wallet.transferring) throw new Error('Envio em andamento');
+        wallet.transferring=true;
+        try {
         await this._syncOutputs();
         // Coinbase sending is deliberately disabled pending separate validation.
         const input=this.utxos.find(u=>!u.coinbase && this._isUnlocked(u) && u.amount>=amount+fee && u.amount<=ATOMIC_LIMIT);
@@ -366,15 +426,22 @@ class WasmWalletBackend {
         const decoys=await this._decoys(input);
         if (this.currentWallet!==wallet) throw new Error('A carteira mudou antes da assinatura');
         const w=wallet.data;
-        const signed=JSON.parse(this.signer.build_signed_tx(input.txPubHex,input.outputIndex,w.privateViewKey,w.privateSpendKey,input.globalIndex,Number(input.amount),w.publicViewKey,w.publicSpendKey,to.publicViewKey,to.publicSpendKey,Number(amount),Number(fee),decoys,0));
+        const signed=JSON.parse(this.signer.build_signed_tx_v127(input.txPubHex,input.outputIndex,w.privateViewKey,w.privateSpendKey,input.globalIndex,Number(input.amount),w.publicViewKey,w.publicSpendKey,to.publicViewKey,to.publicSpendKey,Number(amount),Number(fee),decoys,0,input.subaddressIndex ?? 0,to.isSubaddress));
         if (signed.ok !== true || signed.ring_size !== 16 || signed.clsag_s !== 16 ||
            !HEX64.test(signed.tx_hash || '') || !/^(?:[0-9a-f]{2})+$/i.test(signed.tx_as_hex || '')) throw new Error('Falha ao assinar: ' + (signed.error || 'transação malformada'));
         if (params.do_not_relay) return {tx_hash:signed.tx_hash,tx_blob:signed.tx_as_hex,fee:Number(fee),dry_run:true};
         if (this.currentWallet!==wallet) throw new Error('A carteira mudou antes do envio');
         const response=await this._daemonPost('/sendrawtransaction',{tx_as_hex:signed.tx_as_hex});
         if (response.status !== 'OK' || response.not_relayed) throw new Error(response.reason || (response.invalid_input ? 'O nó rejeitou a entrada da transação' : 'O nó não confirmou o envio'));
-        this.utxos=this.utxos.filter(u=>u.keyImage!==input.keyImage);
-        return {tx_hash:signed.tx_hash,fee:Number(fee)};
+        let historySaved=true;
+        if(this.currentWallet===wallet) {
+          this.utxos=this.utxos.filter(u=>u.keyImage!==input.keyImage);
+          try {
+            this._updateWallet(wallet,{transfers:[...(wallet.data.transfers||[]),{txid:signed.tx_hash,amount:amount.toString(),fee:fee.toString(),type:'pending',height:0,timestamp:Math.floor(Date.now()/1000)}]});
+          } catch {historySaved=false;}
+        }
+        return {tx_hash:signed.tx_hash,fee:Number(fee),historySaved};
+        } finally {wallet.transferring=false;}
       }
 
       default:

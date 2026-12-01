@@ -1,3 +1,4 @@
+import QRCode from "qrcode";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { WORDLIST_EN } from "./wordlist-en.mjs";
@@ -150,32 +151,51 @@ export function generateNewWallet() {
   return { seed, ...deriveWalletFromSeed(seed) };
 }
 
+
+const PREFIX_SUBADDRESS = new Uint8Array([0x96, 0x02]);
+const unhex = (hex) => {
+  if (!/^[0-9a-f]{64}$/i.test(hex)) throw new Error("Chave pública LIA inválida.");
+  return Uint8Array.from(hex.match(/../g), b => parseInt(b,16));
+};
+export function walletQr(address) {
+  return QRCode.toDataURL(address,{margin:2,width:170,color:{dark:"#020617",light:"#ffffff"}});
+}
+export function encodeSubaddress(publicSpendKey, publicViewKey) {
+  const full=new Uint8Array(70);
+  full.set(PREFIX_SUBADDRESS);
+  full.set(unhex(publicSpendKey),2);
+  full.set(unhex(publicViewKey),34);
+  full.set(keccak_256(full.subarray(0,66)).slice(0,4),66);
+  return encodeBase58Monero(full);
+}
 export function decodeAddress(addr) {
-  if (!addr || !addr.startsWith("Rk") || addr.length < 95) throw new Error("Endereço LIA inválido.");
-  const B58_FULL = [0, 2, 3, 5, 6, 7, 9, 10, 11];
-  const bytes = [];
-  for (let i = 0; i < addr.length; ) {
-    const chunkLen = Math.min(11, addr.length - i);
-    const blockLen = B58_FULL.indexOf(chunkLen);
-    if (blockLen <= 0) throw new Error("Bloco Base58 inválido.");
-    let num = 0n;
-    for (let j = 0; j < chunkLen; j++) {
-      const idx = B58_ALPHABET.indexOf(addr[i + j]);
-      if (idx < 0) throw new Error("Caractere Base58 inválido.");
-      num = num * 58n + BigInt(idx);
+  const fail=()=>{throw new Error("Endereço LIA inválido.");};
+  if (typeof addr!=="string" || addr.length!==97) fail();
+  const bytes=[];
+  for (let i=0;i<addr.length;i+=11) {
+    const chunkLen=Math.min(11,addr.length-i);
+    const blockLen=ENCODED_BLOCK_SIZES.indexOf(chunkLen);
+    if (blockLen<=0) fail();
+    let num=0n;
+    for(let j=0;j<chunkLen;j++) {
+      const idx=B58_ALPHABET.indexOf(addr[i+j]);
+      if(idx<0) fail();
+      num=num*58n+BigInt(idx);
     }
-    const block = new Uint8Array(blockLen);
-    for (let k = blockLen - 1; k >= 0; k--) {
-      block[k] = Number(num & 0xffn);
-      num >>= 8n;
-    }
+    const block=new Uint8Array(blockLen);
+    for(let k=blockLen-1;k>=0;k--) {block[k]=Number(num&255n);num>>=8n;}
+    if(num!==0n) fail();
     bytes.push(...block);
-    i += chunkLen;
   }
-  const u8 = new Uint8Array(bytes);
-  if (u8.length < 70) throw new Error("Payload de endereço inválido.");
-  return {
-    publicSpendKey: bytesToHex(u8.slice(2, 34)),
-    publicViewKey: bytesToHex(u8.slice(34, 66)),
-  };
+  const u8=Uint8Array.from(bytes);
+  if(u8.length!==70 || u8[1]!==2 || ![0x94,0x96].includes(u8[0]) ||
+      !keccak_256(u8.subarray(0,66)).slice(0,4).every((v,i)=>v===u8[66+i])) fail();
+  const spend=u8.slice(2,34), view=u8.slice(34,66);
+  for(const key of [spend,view]) {
+    try {
+      const point=ed25519.Point.fromBytes(key);
+      if(point.isSmallOrder() || !point.isTorsionFree()) fail();
+    } catch { fail(); }
+  }
+  return {publicSpendKey:bytesToHex(spend),publicViewKey:bytesToHex(view),isSubaddress:u8[0]===0x96};
 }

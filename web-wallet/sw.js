@@ -1,4 +1,4 @@
-const CACHE_NAME = 'liaura-wallet-v43-resumable-sync';
+const CACHE_NAME = 'liaura-wallet-v44-auto-sync-subaddresses';
 const CORE_ASSETS = ['/wallet', '/manifest.json', '/crypto-liaura.bundle.js', '/liaura-signer.js', '/liaura-signer.wasm', '/sync-core-v43.js'];
 
 self.addEventListener('install', (event) => {

@@ -365,6 +365,7 @@ class WalletBackend {
   }
 
   async _rpc(method, params = {}) {
+    if(method==='poll_new_blocks') return this.wasmBackend?.pollNewBlocks() ?? false;
     if (this.wasmBackend) return this.wasmBackend.rpc(method, params);
     if (!this.port) throw new Error('Backend RPC não iniciado');
     const body = JSON.stringify({ jsonrpc: '2.0', id: '0', method, params });

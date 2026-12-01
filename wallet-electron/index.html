@@ -19,7 +19,7 @@
   <div id="auth-screen" class="auth-wrap">
     <div class="auth-card">
       <div class="brand-head">
-        <div class="logo-orb">LIA</div>
+        <img class="logo-orb" src="branding/wallet-icon-192.png" alt="" width="48" height="48">
         <div>
           <h1>LiAura Wallet</h1>
           <p class="muted" data-i18n="official">Mainnet Oficial • Privacidade e Soberania</p>
@@ -77,7 +77,7 @@
   <div id="app-screen" class="app-shell hidden">
     <aside class="sidebar">
       <div class="brand-side">
-        <div class="logo-orb small">LIA</div>
+        <img class="logo-orb small" src="branding/wallet-icon-192.png" alt="" width="38" height="38">
         <div>
           <strong>LiAura Coin</strong>
           <span class="badge-mainnet">MAINNET</span>
@@ -93,6 +93,7 @@
         <span id="node-dot" class="dot"></span>
         <div>
           <div id="node-status-text" data-i18n="connecting">Conectando...</div>
+          <small id="auto-sync-status" class="auto-sync-status hidden" data-i18n="autoSync">Monitoramento automático ativo</small>
           <small id="node-height-text" class="muted" data-i18n="initialHeight">Altura: --</small>
         </div>
       </div>
@@ -135,7 +136,8 @@
           <div class="receive-grid mt-16">
             <img id="receive-qr" alt="QR Code LiAura" data-i18n-alt="qrAlt" class="qr-img">
             <div>
-              <label data-i18n="receiveAddress">Endereço de Recebimento</label>
+              <label id="receive-label" for="receive-selector" data-i18n="receiveAddress">Endereço de Recebimento</label>
+              <select id="receive-selector" aria-labelledby="receive-label"></select>
               <p id="receive-address" class="mono addr-full">--</p>
               <div class="btn-row">
                 <button id="btn-copy-receive" class="btn-primary" data-i18n="copy">Copiar Endereço</button>
@@ -150,7 +152,7 @@
         <div class="card send-card">
           <h3 data-i18n="sendLia">Enviar LiAura Coin (LIA)</h3>
           <label data-i18n="dest">Endereço de destino (Mainnet)</label>
-          <input type="text" id="send-address" placeholder="Rk...">
+          <input type="text" id="send-address" data-i18n-placeholder="sendAddressPlaceholder" placeholder="Endereço principal ou subendereço">
           <label data-i18n="amount">Valor (LIA)</label>
           <input type="text" id="send-amount" placeholder="0,00" data-i18n-placeholder="amountPh">
           <div class="btn-row mt-16">
