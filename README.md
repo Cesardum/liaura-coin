@@ -50,6 +50,13 @@ xmrig -o bore.pub:7835 -u YOUR_LIA_WALLET_ADDRESS -p x -a rx/0
 - **Security Transparency:** An independent external security/cryptographic audit has not yet been completed. Existing technical verifications are internal.
 - **Ecosystem Roadmap:** **LiAura Motion**, **LiAura Convites**, and **MMORPG Elaris** (no launch dates promised).
 
+## LiAura Games
+
+[LiAura Games](https://game.serviupedidos.com.br/) is the LiAura Hub’s free browser games portal.
+
+- [Lumi & Auri: Pet & Sky Jump](https://game.serviupedidos.com.br/lumi): care for your pet and jump across platforms to climb the leaderboard.
+- [Lumi & Luma: Ilha dos Cristais](https://game.serviupedidos.com.br/ilha-dos-cristais): explore the temple and solve puzzles with crates, magic switches, and the Golden Hook.
+
 ## Documentation
 
 - [WHITEPAPER.md](WHITEPAPER.md) / [WHITEPAPER-PTBR.md](WHITEPAPER-PTBR.md)
