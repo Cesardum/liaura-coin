@@ -1,4 +1,4 @@
-const CACHE_NAME = 'liaura-wallet-v46-public-read-only';
+const CACHE_NAME = 'liaura-wallet-v47-client-signed-relay';
 const CORE_ASSETS = ['/wallet', '/manifest.json', '/v45-crypto-liaura.bundle.js', '/v45-liaura-signer.js', '/v45-liaura-signer.wasm', '/v45-sync-core-v43.js'];
 
 self.addEventListener('install', (event) => {
