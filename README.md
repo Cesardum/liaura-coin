@@ -22,22 +22,20 @@
 | **Tail Emission** | None (`0`) |
 | **Genesis Premine** | None (`GENESIS_TX="013c01ff000000"`, `GENESIS_NONCE=10000`) |
 | **Mainnet Ports** | P2P `19080` / RPC `19081` / Prefix `0x114` |
-| **Public HTTPS Node** | `https://node.serviupedidos.com.br` |
+| **Public wallet RPC** | Unavailable; the old domain now redirects browser visitors to the Hub. |
 
 ## Public Infrastructure & Mining
 
 - **Official Discord:** [https://discord.gg/RPW86v5G7Z](https://discord.gg/RPW86v5G7Z)
-- **LiAura Hub:** [https://liaura.serviupedidos.com.br](https://liaura.serviupedidos.com.br)
-- **Block Explorer:** [https://node.serviupedidos.com.br/explorer/](https://node.serviupedidos.com.br/explorer/)
-- **Public Mining Pool:** [https://worcester-population-charged-sold.trycloudflare.com/pool/](https://worcester-population-charged-sold.trycloudflare.com/pool/)
-- **Pool Stats API:** `https://worcester-population-charged-sold.trycloudflare.com/pool/api/stats`
-- **Public Seed Node (P2P):** `node.serviupedidos.com.br:19080` (`10.0.0.112:19080`)
-- **Stratum Mining Endpoint:** `bore.pub:7835` (`RandomX rx/0`, `1.0%` fee)
+- **LiAura Hub:** [Official website and network overview](https://liaura.serviupedidos.com.br/)
+- **Mining pool setup:** [Current instructions on LiAura Hub](https://liaura.serviupedidos.com.br/#liaura-mining-pool)
+- **Public P2P seed:** No public seed is currently verified. The Stratum endpoint is for mining only.
+- **Stratum Mining Endpoint:** `liaura.tail8d49bc.ts.net:8443` (`RandomX rx/0`, `1.0%` fee; TLS required)
 
 ### Mine LIA with XMRig
 
 ```bash
-xmrig -o bore.pub:7835 -u YOUR_LIA_WALLET_ADDRESS -p x -a rx/0
+xmrig -o liaura.tail8d49bc.ts.net:8443 --tls -u YOUR_LIA_WALLET_ADDRESS -p x -a rx/0
 ```
 
 ## Official Launch — Mainnet Live
@@ -46,7 +44,7 @@ xmrig -o bore.pub:7835 -u YOUR_LIA_WALLET_ADDRESS -p x -a rx/0
 
 - **Mainnet:** Live, using RandomX Proof of Work and the published LiAura network parameters.
 - **Implemented Technology:** Unified `v1..v16` hardfork schedule, deterministic A/B builds (`liaurad`, `liaura-wallet-cli`, `liaura-wallet-rpc`), and LiAura Wallet Desktop `v1.2.0-https` (`.deb`, SHA-256 `151a26a3b86e697818a698b07f4a1fa2ef94a183930aad74837aff1ed0314ff2`). Mainnet transfers have been verified.
-- **Public Expansion:** Documentation and the HTTPS node endpoint are published. Wider distribution, exchange integrations, and ecosystem adoption are separate milestones; no exchange listing is claimed.
+- **Public Expansion:** Documentation and the public mining pool are available. Wider distribution, exchange integrations, and ecosystem adoption are separate milestones; no exchange listing is claimed.
 - **Security Transparency:** An independent external security/cryptographic audit has not yet been completed. Existing technical verifications are internal.
 - **Ecosystem Roadmap:** **LiAura Motion**, **LiAura Convites**, and **MMORPG Elaris** (no launch dates promised).
 
@@ -71,7 +69,7 @@ xmrig -o bore.pub:7835 -u YOUR_LIA_WALLET_ADDRESS -p x -a rx/0
 
 ## Official Mining Pool
 
-- **Stratum Endpoint:** `bore.pub:7835`
+- **Stratum Endpoint:** `liaura.tail8d49bc.ts.net:8443` (TLS required)
 - **Algorithm:** RandomX (`rx/0`)
 - **Pool Fee:** `1%`
 - **Minimum Payout:** `1 LIA` (automatic payouts)
@@ -80,5 +78,5 @@ xmrig -o bore.pub:7835 -u YOUR_LIA_WALLET_ADDRESS -p x -a rx/0
 ### Quick Start (`xmrig`)
 
 ```bash
-xmrig -o bore.pub:7835 -u YOUR_LIAURA_WALLET -p worker1 -a rx/0 --donate-level=0
+xmrig -o liaura.tail8d49bc.ts.net:8443 --tls -u YOUR_LIAURA_WALLET -p worker1 -a rx/0 --donate-level=0
 ```
