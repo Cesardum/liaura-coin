@@ -5,9 +5,9 @@
 # LiAura Coin (LIA)
 
 > [!IMPORTANT]
-> **Aviso sobre a carteira (04/12/2026):** o RPC público antigo, `https://node.serviupedidos.com.br`, está desativado. O domínio abre a vitrine no navegador, mas ela não é um nó. A carteira pode mostrar um saldo desatualizado e não conseguir enviar até sincronizar com um nó LiAura confiável. Isso não apaga nem move LIA. Se um envio falhou ou ficou pendente, verifique seu estado após sincronizar antes de tentar novamente. Guarde a seed offline e nunca a compartilhe.
+> **Aviso sobre a carteira (04/12/2026):** o RPC público antigo, `https://node.serviupedidos.com.br`, está desativado. O domínio abre a vitrine no navegador, mas ela não é um nó. A carteira pode mostrar um saldo desatualizado e não conseguir enviar até sincronizar com um nó LiAura confiável. Isso não apaga nem move LIA. Se um envio falhou ou ficou pendente, verifique seu estado após sincronizar antes de tentar novamente. Guarde a seed offline e nunca a compartilhe. A Web Wallet v46 já usa o novo RPC público de **somente leitura**: `https://liaura.tail8d49bc.ts.net:10000`. Na Desktop, use Configurações → Endereço do nó para sincronizar por esse endereço. A rota não envia transações; para enviar, use a carteira Desktop conectada a um nó completo LiAura local.
 >
-> **Wallet service notice (2026-12-04):** the old public wallet RPC at `https://node.serviupedidos.com.br` is offline. The hostname redirects browser visitors to the LiAura website, which is not a node. Balances may be stale and sending may fail until your wallet syncs with a trusted LiAura node. This does not erase or move LIA. If a send failed or is pending, verify its status after syncing before retrying. Keep your recovery phrase offline and never share it.
+> **Wallet service notice (2026-12-04):** the old public wallet RPC at `https://node.serviupedidos.com.br` is offline. The hostname redirects browser visitors to the LiAura website, which is not a node. Balances may be stale and sending may fail until your wallet syncs with a trusted LiAura node. This does not erase or move LIA. If a send failed or is pending, verify its status after syncing before retrying. Keep your recovery phrase offline and never share it. Web Wallet v46 uses the replacement **read-only** public RPC at `https://liaura.tail8d49bc.ts.net:10000`. Desktop users can set it under Settings → Node address to sync. This endpoint does not broadcast transactions; sending requires the Desktop wallet connected to a local full LiAura node.
 
 > **LiAura Web Wallet (PWA):** Acesse agora em **[https://liaura.serviupedidos.com.br/wallet](https://liaura.serviupedidos.com.br/wallet)** — uso imediato sem instalação nativa no **Windows, Android, iOS e Linux** direto pelo navegador (instalável como PWA). Código-fonte em [`web-wallet/`](./web-wallet).
 >
@@ -27,7 +27,7 @@
 | **Tail Emission** | None (`0`) |
 | **Genesis Premine** | None (`GENESIS_TX="013c01ff000000"`, `GENESIS_NONCE=10000`) |
 | **Mainnet Ports** | P2P `19080` / RPC `19081` / Prefix `0x114` |
-| **Public wallet RPC** | Unavailable; the old domain now redirects browser visitors to the Hub. |
+| **Public wallet RPC** | Read-only: `https://liaura.tail8d49bc.ts.net:10000` (sync only). The old host redirects browser visitors to the Hub. |
 
 ## Public Infrastructure & Mining
 

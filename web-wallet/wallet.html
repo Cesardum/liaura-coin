@@ -44,6 +44,10 @@
       <a href="/" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200">LiAura Hub</a>
     </header>
 
+    <aside id="rpc-read-only" aria-label="Sincronização e envio" class="rounded-xl border bg-slate-900 p-3 mb-4 text-sm text-slate-300" style="border-color:#a57a24">
+      <strong class="text-amber-300">Nó público somente leitura.</strong> Sincroniza saldo e histórico. Você pode receber LIA. Para enviar, use a carteira Desktop conectada ao seu próprio nó LiAura completo.
+    </aside>
+
     <!-- Onboarding: Criar ou Importar -->
     <section id="onboarding" class="space-y-4">
       <div class="rounded-2xl border border-slate-800 bg-slate-900/90 p-5">
@@ -64,7 +68,6 @@
       <div class="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-3">
         <h2 class="text-base font-bold text-white">Importar Carteira Existente</h2>
         <textarea id="import-input" rows="3" placeholder="Cole sua seed de 25 palavras OU seu endereço Rk..." class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs text-slate-100"></textarea>
-        <input id="import-viewkey" placeholder="View Key (opcional, se importar por endereço)" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-2.5 text-xs text-slate-100" />
         <button onclick="importWallet()" class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm">Importar Carteira</button>
       </div>
     </section>
@@ -108,7 +111,7 @@
       <!-- Abas -->
       <div class="grid grid-cols-3 gap-2">
         <button onclick="showTab('receive')" id="tab-receive" class="tab-btn active py-2 rounded-xl bg-sky-500/20 border border-sky-500/40 text-sky-300 text-xs font-bold">Receber LIA</button>
-        <button onclick="showTab('send')" id="tab-send" class="tab-btn py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-bold">Enviar LIA</button>
+        <button onclick="showTab('send')" id="tab-send" class="tab-btn py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-bold">Envio indisponível</button>
         <button onclick="showTab('history')" id="tab-history" class="tab-btn py-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 text-xs font-bold">Histórico</button>
       </div>
 
@@ -121,17 +124,9 @@
         <button onclick="copyAddress()" class="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-sm">Copiar Endereço LIA</button>
       </div>
 
-      <!-- Enviar (100% client-side WASM) -->
       <div id="panel-send" class="hidden rounded-2xl border border-slate-800 bg-slate-900/90 p-5 space-y-3">
-        <div class="flex justify-between items-center">
-          <label class="text-xs text-slate-400">Endereço de destino</label>
-          <button onclick="startQrScan()" class="text-xs px-2.5 py-1 rounded bg-slate-800 text-sky-300 font-semibold">Ler QR Câmera</button>
-        </div>
-        <video id="qr-video" class="hidden w-full rounded-xl border border-slate-700" playsinline></video>
-        <input id="send-to" placeholder="Endereço principal ou subendereço" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-xs font-mono" />
-        <label class="text-xs text-slate-400 block">Valor em LIA</label>
-        <input id="send-amount" type="number" step="0.000000000001" min="0" placeholder="0.00" class="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm" />
-        <button onclick="sendLia()" class="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm">Confirmar Envio (WASM)</button>
+        <h2 class="text-base font-bold text-amber-300">Envio indisponível nesta Web Wallet</h2>
+        <p class="text-sm text-slate-300">O nó público não transmite transações. Para enviar LIA, use a carteira Desktop conectada a um nó LiAura completo local de confiança.</p>
       </div>
 
       <!-- Histórico -->
@@ -139,16 +134,16 @@
         <div id="tx-list" class="text-xs text-slate-400">Nenhuma transação registrada ainda.</div>
       </div>
     </section>
-    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">LiAura Wallet v1.2.7 · Web v45</footer>
+    <footer class="text-center text-[11px] text-slate-400 mt-1" style="padding-top:16px;">LiAura Wallet v1.2.7 · Web v46</footer>
   </div>
 
   <script src="/v45-liaura-signer.js"></script>
   <script src="/v45-sync-core-v43.js"></script>
   <script type="module">
-    import { generateNewWallet, deriveWalletFromSeed, decodeAddress, encodeSubaddress, walletQr } from '/v45-crypto-liaura.bundle.js';
-    window.__LIAURA_WALLET_BUILD__ = 'v45-verified-subaddresses';
+    import { generateNewWallet, deriveWalletFromSeed, encodeSubaddress, walletQr } from '/v45-crypto-liaura.bundle.js';
+    window.__LIAURA_WALLET_BUILD__ = 'v46-public-read-only';
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').then((reg) => reg.update().catch(() => {})).catch(() => {});
+      navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => reg.update().catch(() => {})).catch(() => {});
       navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload());
     }
 
@@ -386,18 +381,10 @@
         window.syncWallet().catch(()=>{});
         return;
       }
-      try {
-        const r = await fetch('/api/wallet/balance', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ address: w.address })
-        });
-        const d = await r.json();
-        if (r.ok && activeWallet===w) {
-          document.getElementById('bal-total').textContent = Number(d.balanceLia || 0).toFixed(4) + ' LIA';
-          document.getElementById('bal-unlocked').textContent = 'Desbloqueado: ' + Number(d.unlockedLia || 0).toFixed(4) + ' LIA';
-          renderHistory((d.transfers||[]).map(t=>({...t,tx_hash:t.hash,displayAmount:String(t.amountLia)+' LIA'})));
-        }
-      } catch {}
+      document.getElementById('bal-total').textContent = 'Saldo não disponível';
+      document.getElementById('bal-unlocked').textContent = 'Apenas endereço de recebimento.';
+      document.getElementById('tx-list').textContent = 'Importe a frase de recuperação localmente para sincronizar o histórico. Nunca compartilhe sua frase.';
+      window.syncWallet().catch(()=>{});
     }
 
     function showReceiveAddress(address) {
@@ -411,7 +398,7 @@
     let signerJob;
     function getSigner() {
       if(!signerJob) signerJob=window.createLiauraSigner({ locateFile: (file, prefix) => file === "liaura-signer.wasm" ? "/v45-liaura-signer.wasm" : prefix + file }).then(signer=>{
-        if(['make_subaddresses','scan_output_v127','build_signed_tx_v127'].some(k=>typeof signer[k]!=='function')) throw new Error('Atualização do assinador incompleta');
+        if(['make_subaddresses','scan_output_v127'].some(k=>typeof signer[k]!=='function')) throw new Error('Atualização do assinador incompleta');
         return signer;
       }).catch(e=>{signerJob=null;throw e;});
       return signerJob;
@@ -464,29 +451,6 @@
       renderWallet();
     }
 
-    window.startQrScan = async function startQrScan() {
-      const video = document.getElementById('qr-video');
-      if (!navigator.mediaDevices?.getUserMedia) return alert('Câmera não suportada neste navegador.');
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-        video.srcObject = stream;
-        video.classList.remove('hidden');
-        await video.play();
-        if ('BarcodeDetector' in window) {
-          const detector = new BarcodeDetector({ formats: ['qr_code'] });
-          const timer = setInterval(async () => {
-            const codes = await detector.detect(video).catch(() => []);
-            if (codes.length) {
-              document.getElementById('send-to').value = codes[0].rawValue;
-              clearInterval(timer);
-              stream.getTracks().forEach(t => t.stop());
-              video.classList.add('hidden');
-            }
-          }, 500);
-        }
-      } catch (e) { alert('Permissão de câmera negada ou indisponível.'); }
-    }
-
     function formatLiaAtomic(atomic) {
       const a = typeof atomic === 'bigint' ? atomic : BigInt(atomic || 0);
       const whole = a / 1000000000000n;
@@ -496,7 +460,7 @@
 
     const sync = globalThis.LiauraSync;
     const hex64 = /^[0-9a-f]{64}$/i;
-    const nodeBase = 'https://node.serviupedidos.com.br';
+    const nodeBase = 'https://liaura.tail8d49bc.ts.net:10000';
     const status = (text) => { document.getElementById('net-status').textContent = text; };
     let syncJob = null;
 
@@ -504,7 +468,7 @@
       return sync.readRetry(async () => {
         // Chromium reuses its HTTP connections; Fetch keepalive is not a connection header.
         const res = await fetch(nodeBase + endpoint, {
-          method:'POST', headers:{'Content-Type':'application/json'},
+          method:'POST', headers:{'Content-Type':'application/json'}, credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer',
           body:JSON.stringify(data), signal:AbortSignal.timeout(sync.TIMEOUT), redirect:'error'
         });
         if (!res.ok) { await res.body?.cancel(); throw sync.httpError(res.status); }
@@ -672,130 +636,11 @@
       wallet.autoSync.tick().catch(()=>{});
     },20000);
 
-    window.sendLia = async function sendLia() {
-      const wallet=activeWallet;
-      if (!wallet || wallet.sending) return;
-      wallet.sending=true;
-      try {await sendFrom(wallet);}
-      catch {if(activeWallet===wallet)alert('Não foi possível confirmar o envio. Confira o histórico antes de tentar novamente.');}
-      finally {wallet.sending=false;}
-    };
-
-    async function sendFrom(wallet) {
-      const to = document.getElementById('send-to').value.trim();
-      const amount = document.getElementById('send-amount').value.trim();
-      let dest;
-      try {dest=decodeAddress(to);} catch {return alert('Informe um endereço LIA válido.');}
-      if (!/^[0-9]+(?:\.[0-9]{1,12})?$/.test(amount)) return alert('Informe um valor válido com até 12 casas decimais.');
-      const [whole,fraction='']=amount.split('.');
-      const atomicBig=BigInt(whole)*1000000000000n+BigInt(fraction.padEnd(12,'0'));
-      if(atomicBig<=0n || atomicBig+10000000000n>BigInt(Number.MAX_SAFE_INTEGER)) return alert('Valor fora do limite seguro.');
-      const pwd = prompt('Confirme sua senha local para assinar no navegador (WASM):');
-      if (!pwd) return;
-      let decrypted;
-      try {
-        decrypted = await decryptWalletPayload(JSON.parse(localStorage.getItem('liaura_web_wallet_enc')), pwd);
-      } catch {
-        return alert('Senha incorreta.');
-      }
-      if (!decrypted?.seed) return alert('Esta carteira é somente leitura (sem seed de 25 palavras).');
-      const keys = deriveWalletFromSeed(decrypted.seed);
-      const signer = await getSigner();
-      const feeBig = 10000000000n;
-      const atomic = Number(atomicBig);
-      const fee = Number(feeBig);
-      // 1. Verificar UTXOs reais não gastas e desbloqueadas via /is_key_image_spent
-      if (activeWallet!==wallet || decrypted.address!==wallet.address || await window.syncWallet()===null || activeWallet!==wallet) return alert('Sincronize a carteira antes de enviar.');
-      const isHex64 = (v) => typeof v === 'string' && /^[0-9a-fA-F]{64}$/.test(v);
-      const curH = Number(wallet.height || 0);
-      const isMature = (u) => curH>0 && unlockedAt(u,curH);
-      const rawUtxos = (wallet.utxos || []).filter(u => isMature(u) && BigInt(u.amount || 0) >= atomicBig + feeBig);
-      if (!rawUtxos.length) return alert('Nenhuma UTXO desbloqueada com saldo suficiente (incl. taxa de 0.0100 LIA).');
-      const utxos = rawUtxos.filter(u => isHex64(u.tx_pub_hex || u.tx_pub_key) && isHex64(u.key_image));
-      if (!utxos.length) return alert('UTXO sem tx_pub_hex válido — envio bloqueado por segurança');
-      if (!utxos.length) return alert('Nenhuma UTXO sincronizada com saldo suficiente.');
-      const spentRes = await fetch('https://node.serviupedidos.com.br/is_key_image_spent', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key_images: utxos.map(u => u.key_image) })
-      });
-      const spentData = await spentRes.json().catch(() => ({}));
-      const idxUnspent = (spentData.spent_status || []).findIndex(s => s === 0);
-      if (idxUnspent < 0) return alert('Todas as UTXOs encontradas já foram gastas.');
-      const selected = utxos[idxUnspent];
-      const realGlobalIdx = Number(selected.global_index);
-      // 15 unlocked decoys plus the actual input form a 16-member ring.
-      if (!Number.isSafeInteger(realGlobalIdx) || realGlobalIdx < 0) {
-        return alert('Índice de saída inválido. Atualize o saldo antes de enviar.');
-      }
-      const outAmtCategory = selected.is_coinbase ? Number(selected.amount) : 0;
-      const queried = new Set([realGlobalIdx]);
-      const decoyRows = [];
-      const randBuf = new Uint32Array(1);
-      try {
-        const histRes = await fetch('https://node.serviupedidos.com.br/json_rpc', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', id: '0', method: 'get_output_histogram', params: { amounts: [outAmtCategory], unlocked: true } })
-        });
-        if (!histRes.ok) throw new Error('Histograma HTTP ' + histRes.status);
-        const hist = await histRes.json();
-        const size = hist.result?.histogram?.find(x => x.amount === outAmtCategory)?.total_instances;
-        if (!Number.isSafeInteger(size) || size < 16 || size > 2**32 || realGlobalIdx >= size) {
-          throw new Error('distribuição de saídas indisponível ou inválida');
-        }
-        // Unbiased sampling across the full population; real output is excluded.
-        const limit = Math.floor(2**32 / size) * size;
-        for (let round = 0; round < 5 && decoyRows.length < 15; round++) {
-          const batch = [];
-          const wanted = Math.min(24, size-queried.size);
-          for (let attempt = 0; attempt < 350 && batch.length < wanted; attempt++) {
-            crypto.getRandomValues(randBuf);
-            if (randBuf[0] >= limit) continue;
-            const index = randBuf[0] % size;
-            if (!queried.has(index)) { queried.add(index); batch.push({ amount: outAmtCategory, index }); }
-          }
-          if (!batch.length) break;
-          const outsRes = await fetch('https://node.serviupedidos.com.br/get_outs', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ outputs: batch, get_txid: false })
-          });
-          if (!outsRes.ok) throw new Error('HTTP ' + outsRes.status);
-          const data = await outsRes.json();
-          if (data.status !== 'OK' || !Array.isArray(data.outs) || data.outs.length !== batch.length) {
-            throw new Error('resposta de saídas incompleta');
-          }
-          data.outs.forEach((o, i) => {
-            if (o?.unlocked === true && isHex64(o.key) && isHex64(o.mask)) {
-              decoyRows.push(`${batch[i].index}:${o.key}:${o.mask}`);
-            }
-          });
-        }
-      } catch (err) {
-        return alert('Não foi possível validar as saídas do anel: ' + err.message);
-      }
-      if (decoyRows.length < 15) return alert('O nó não retornou 15 saídas desbloqueadas para o anel. Envio bloqueado.');
-      const decoys = decoyRows.slice(0, 15).join(';');
-      const signed = JSON.parse(signer.build_signed_tx_v127(selected.tx_pub_hex || selected.tx_pub_key, Number(selected.out_idx || 0), keys.privateViewKey, keys.privateSpendKey, realGlobalIdx, Number(selected.amount), keys.publicViewKey, keys.publicSpendKey, dest.publicViewKey, dest.publicSpendKey, atomic, fee, decoys, selected.is_coinbase ? 1 : 0, selected.subaddress_index ?? 0, dest.isSubaddress));
-      if (!signed.ok || signed.ring_size!==16 || signed.clsag_s!==16 || !hex64.test(signed.tx_hash||'') || !/^(?:[0-9a-f]{2})+$/i.test(signed.tx_as_hex||'')) return alert('Erro ao assinar no WASM: ' + (signed.error || 'transação inválida'));
-      if (activeWallet!==wallet) return alert('A carteira mudou antes do envio.');
-      const txRes = await fetch('https://node.serviupedidos.com.br/sendrawtransaction', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tx_as_hex: signed.tx_as_hex })
-      });
-      const txData = await txRes.json();
-      if (!txRes.ok || txData.status !== 'OK' || txData.not_relayed) {
-        const flags = ['double_spend','fee_too_low','invalid_input','invalid_output','too_big','overspend','not_relayed'].filter(k => txData[k]).join(', ');
-        return alert('Daemon rejeitou: ' + (txData.reason || txData.status || 'erro') + (flags ? ' [' + flags + ']' : ''));
-      }
-      const saved=await outgoingHistory(wallet,keys,{tx_hash:signed.tx_hash,amount:String(atomic),type:'pending',block_height:0,timestamp:Math.floor(Date.now()/1000)}).then(()=>true,()=>false);
-      if(activeWallet===wallet) {
-        alert('Transação aceita! Hash: '+signed.tx_hash+(saved?'':' (histórico local não salvo)'));
-        window.syncWallet();
-      }
-    }
-
-    fetch('/api/wallet/status').then(r => r.json()).then(d => {
-      if (!activeWallet) status(d.connected ? 'Nó conectado • Bloco #'+d.height : 'Modo Offline / Pronto para sincronizar');
-    }).catch(() => {});
+    nodeRpc('get_info').then(info => {
+      if (!activeWallet) status('Nó de leitura conectado • Altura '+info.height);
+    }).catch(() => {
+      if (!activeWallet) status('Nó de leitura indisponível. Tente novamente em instantes.');
+    });
 
     renderWallet();
   </script>

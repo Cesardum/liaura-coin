@@ -1,4 +1,4 @@
-const CACHE_NAME = 'liaura-wallet-v45-verified-subaddresses';
+const CACHE_NAME = 'liaura-wallet-v46-public-read-only';
 const CORE_ASSETS = ['/wallet', '/manifest.json', '/v45-crypto-liaura.bundle.js', '/v45-liaura-signer.js', '/v45-liaura-signer.wasm', '/v45-sync-core-v43.js'];
 
 self.addEventListener('install', (event) => {
@@ -21,8 +21,8 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET' || event.request.url.includes('/api/')) return;
   const url = new URL(event.request.url);
+  if (event.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   if (['/wallet', '/wallet.html', '/v45-crypto-liaura.bundle.js', '/v45-liaura-signer.js', '/v45-liaura-signer.wasm', '/v45-sync-core-v43.js'].includes(url.pathname)) {
     event.respondWith(
       fetch(event.request)
@@ -36,5 +36,5 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
-  event.respondWith(fetch(event.request).catch(() => caches.open(CACHE_NAME).then((cache) => cache.match(event.request))));
+
 });
