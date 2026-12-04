@@ -6,10 +6,10 @@ const http = require('node:http');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 
-const canonical = 'https://node.serviupedidos.com.br';
+const canonical = 'https://liaura.tail8d49bc.ts.net:10000';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(fn, desc) {
-  const end = Date.now() + 20000;
+  const end = Date.now() + 27000;
   let failure;
   while (Date.now() < end) {
     try { const val = await fn(); if (val) return val; } catch (error) { failure = error; }
@@ -25,13 +25,19 @@ async function until(fn, desc) {
   const executable = process.env.ELECTRON_BINARY || require('electron');
   const calls = [];
   const hash='d'.repeat(64), newHash='e'.repeat(64);
-  let chainHeight=1;
+  let chainHeight=1, stallHeight=false, oldClosed=false, stalled=false;
+  let secondary;
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const c of req) chunks.push(c);
     let body;
     try { body = JSON.parse(Buffer.concat(chunks).toString()); } catch {}
-    calls.push([req.url, body?.method ?? null, body?.params?.start_height]);
+    calls.push([req.url, body?.method ?? null, body?.params?.start_height, req.socket.localPort]);
+    if (stallHeight && req.url==='/get_height' && req.socket.localPort===server.address().port) {
+      stalled=true;
+      res.once('close',()=>{oldClosed=true;});
+      return;
+    }
     res.setHeader('Content-Type', 'application/json');
     const header=h=>({height:h,hash:h?newHash:hash,prev_hash:h?hash:'0'.repeat(64),miner_tx_hash:h?newHash:hash,num_txes:0});
     if (body?.method === 'get_info') res.end(JSON.stringify({result:{status:'OK',mainnet:true,height:chainHeight,synchronized:true,top_block_hash:chainHeight===1?hash:newHash}}));
@@ -96,7 +102,7 @@ async function until(fn, desc) {
     const input = 'document.querySelector("#settings-node").value';
     const save = async (evalInWindow,value) => {
       await evalInWindow(`document.querySelector("#settings-node").value = ${JSON.stringify(value)}; document.querySelector("#btn-save-node").click(); true`);
-      return until(()=>evalInWindow("!document.querySelector('#btn-save-node').disabled && document.querySelector('#settings-node-feedback').textContent"),'UI save confirmation');
+      return until(()=>evalInWindow("!document.querySelector('#btn-save-node').disabled && !/Reconectando|Reconnecting/.test(document.querySelector('#settings-node-feedback').textContent) && document.querySelector('#settings-node-feedback').textContent"),'UI save confirmation');
     };
     const selected = 'document.querySelector("#app-language").value';
     const textOf = selector => 'document.querySelector('+JSON.stringify(selector)+').textContent.trim()';
@@ -109,7 +115,7 @@ async function until(fn, desc) {
     assert.equal(await run('window.liaura.getNode()'),canonical);
     assert.equal(await run(selected),'en');
     assert.equal(await run(textOf('[data-auth="open"]')),'Open Wallet');
-    assert.equal(await run(textOf('#app-version')),'v1.2.7');
+    assert.equal(await run(textOf('#app-version')),'v1.2.8');
     await assert.rejects(fs.stat(settingsFile),{code:'ENOENT'});
     await run('window.liaura.createWallet("temporary-e2e", "throwaway-only").then(() => true)');
     await select(run,'pt-BR');
@@ -165,6 +171,32 @@ async function until(fn, desc) {
     assert.ok(calls.some(([p])=>p==='/get_height'),'desktop did not poll network height');
     assert.deepEqual(calls.filter(([,m])=>m==='get_block_headers_range').map(([, ,start])=>start),[1]);
     assert.match(await run(textOf('#node-height-text')), /2/);
+    secondary=http.createServer(server.listeners('request')[0]);
+    secondary.listen(0,'127.0.0.1');
+    await once(secondary,'listening');
+    const newPort=secondary.address().port;
+    const next='http://127.0.0.1:'+newPort;
+    stallHeight=true;
+    await until(()=>stalled,'previous auto-sync request hung');
+    const switchTime=Date.now();
+    await run("document.querySelector('#settings-node').value="+JSON.stringify(next)+";document.querySelector('#btn-save-node').click();true");
+    await until(async()=>{const d=await read();return d.daemonAddress===next;},'new address saved immediately with old pending');
+    assert.ok(Date.now()-switchTime<1800,'Connect waited for old node');
+    await until(()=>oldClosed,'old auto-poll connection cancelled');
+    await until(()=>calls.some((c)=>c[1]==='get_info'&&c[3]===newPort),'sync reaches new node');
+    assert.equal(await run('window.liaura.getStatus().then(s=>s.daemonAddress)'),next);
+    await until(()=>run("document.querySelector('#btn-save-node').disabled===false"),'Connect button available again');
+    await shut(run);
+    run=await start();
+    assert.equal(await until(()=>run(input),'new node persisted after restart'),next);
+    assert.equal(await run(selected),'pt-BR');
+    await shut(run);
+    profile=path.join(home,'profile-legacy');
+    await fs.mkdir(profile,{recursive:true});
+    await fs.writeFile(path.join(profile,'settings.json'),JSON.stringify({daemonAddress:'https://node.serviupedidos.com.br',language:'pt-BR'}));
+    run=await start();
+    assert.equal(await until(()=>run(input),'legacy address migrated automatically'),canonical);
+    assert.equal(await run(selected),'pt-BR');
     await shut(run);
     profile = path.join(home,'profile-portuguese');
     run = await start('pt-BR');
@@ -172,10 +204,12 @@ async function until(fn, desc) {
     assert.equal(await run(selected),'pt-BR');
     assert.equal(await run(textOf('[data-auth="open"]')),'Abrir Carteira');
     await shut(run);
-    console.log('PASS Electron clean EN/PT OS detection, UI language and daemon persistence, settings preservation, active WASM sync, first sync after restart, and 20-second incremental polling.');
+    console.log('PASS Electron clean EN/PT OS detection, UI language and daemon persistence, settings preservation, active WASM sync, first sync after restart, 20-second polling, abort of hung old request, new Node Address persistence, and legacy default migration.');
   } finally {
     socket?.close();
     if (child) { child.kill(); await once(child,'exit').catch(()=>{}); }
+    secondary?.closeAllConnections();
+    secondary?.close();
     server.closeAllConnections();
     server.close();
     await fs.rm(home,{recursive:true,force:true});

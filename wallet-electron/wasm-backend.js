@@ -8,10 +8,11 @@ const HEX64 = /^[0-9a-f]{64}$/i;
 const ATOMIC_LIMIT = BigInt(Number.MAX_SAFE_INTEGER);
 
 class WasmWalletBackend {
-  constructor(walletDir, daemonRpcFn, getDaemonBaseUrlFn) {
+  constructor(walletDir, daemonRpcFn, getDaemonBaseUrlFn, getDaemonContextFn) {
     this.walletDir = walletDir;
     this.daemonRpc = daemonRpcFn;
     this.getDaemonBaseUrl = getDaemonBaseUrlFn || (() => DEFAULT_DAEMON_URL);
+    this.getDaemonContext = getDaemonContextFn || (()=>({base:this.getDaemonBaseUrl()}));
     this.currentWallet = null;
     this.cryptoLib = null;
     this.signer = null;
@@ -23,6 +24,8 @@ class WasmWalletBackend {
   resetDaemonCache() {
     if (this.currentWallet) {
       delete this.currentWallet.checkpoint;
+      this.currentWallet.sync=null;
+      this.currentWallet.polling=null;
     }
     this.cachedHeight = 0;
     this.utxos = [];
@@ -106,18 +109,20 @@ class WasmWalletBackend {
     return JSON.parse(dec.toString('utf8'));
   }
 
-  async _daemonPost(endpointPath, payload) {
-    const base = this.getDaemonBaseUrl().replace(/\/+$/, '');
+  async _daemonPost(endpointPath, payload, context=this.getDaemonContext()) {
+    const base = context.base.replace(/\/+$/, '');
     const request = async () => {
+      context.signal?.throwIfAborted();
+      const timeout=AbortSignal.timeout(TIMEOUT);
       const res = await fetch(`${base}${endpointPath}`, {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify(payload), signal:AbortSignal.timeout(TIMEOUT), redirect:'error'
+        body:JSON.stringify(payload), signal:context.signal ? AbortSignal.any([context.signal,timeout]) : timeout, redirect:'error'
       });
       if (!res.ok) { await res.body?.cancel(); throw httpError(res.status); }
       return res.json();
     };
     // Do not retry broadcast: a timeout does not imply that a TX was rejected.
-    return endpointPath==='/sendrawtransaction' ? request() : readRetry(request);
+    return endpointPath==='/sendrawtransaction' ? request() : readRetry(request,undefined,context.signal);
   }
 
   _isUnlocked(u) {
@@ -131,8 +136,9 @@ class WasmWalletBackend {
     const wallet = this.currentWallet;
     if (!wallet || !this.signer) throw new Error('Carteira não inicializada');
     if (wallet.sync) return wallet.sync;
-    wallet.sync = this._scan(wallet);
-    try { return await wallet.sync; } finally { wallet.sync = null; }
+    const task=this._scan(wallet,this.getDaemonContext());
+    wallet.sync=task;
+    try { return await task; } finally { if(wallet.sync===task) wallet.sync=null; }
   }
 
   _loadCheckpoint(wallet) {
@@ -159,14 +165,14 @@ class WasmWalletBackend {
     } finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
   }
 
-  async _scan(wallet) {
-    const assertActive=()=>{if (this.currentWallet!==wallet) throw new Error('A carteira mudou durante a sincronização');};
-    const info=await this.daemonRpc('get_info');
+  async _scan(wallet,context) {
+    const assertActive=()=>{context.signal?.throwIfAborted();if (this.currentWallet!==wallet) throw new Error('A carteira mudou durante a sincronização');};
+    const info=await this.daemonRpc('get_info',{},context);
     assertActive();
     const {data}=wallet;
     const cached=wallet.checkpoint ?? this._loadCheckpoint(wallet);
     const result=await scan({
-      rpc:this.daemonRpc,post:this._daemonPost.bind(this),info,
+      rpc:(m,p)=>this.daemonRpc(m,p,context),post:(p,b)=>this._daemonPost(p,b,context),info,
       minHeight:Math.max(0,Number(data.restoreHeight)||0),initial:cached,
       save:state=>{this._saveCheckpoint(wallet,state);wallet.checkpoint=state;},
       verifyActive:assertActive,
@@ -196,17 +202,18 @@ class WasmWalletBackend {
     this.cachedHeight=result.height;
     this.utxos=result.unspent.map(u=>({...u,amount:BigInt(u.amount)}));
     this.received=result.state.outputs;
-    await this._confirmOutgoing(wallet);
+    await this._confirmOutgoing(wallet,context);
     assertActive();
   }
 
-  async _confirmOutgoing(wallet) {
+  async _confirmOutgoing(wallet,context) {
     const pending=(wallet.data.transfers||[]).filter(t=>t.type==='pending');
     if (!pending.length) return;
     const hashes=new Set(pending.map(t=>t.txid));
     const ids=[...hashes],confirmed=new Map();
     for(let i=0;i<ids.length;i+=50) {
-      const res=await this._daemonPost('/get_transactions',{txs_hashes:ids.slice(i,i+50),decode_as_json:false}).catch(()=>null);
+      const res=await this._daemonPost('/get_transactions',{txs_hashes:ids.slice(i,i+50),decode_as_json:false},context).catch(()=>null);
+      context.signal?.throwIfAborted();
       if(this.currentWallet!==wallet) return;
       if(res?.status==='OK' && Array.isArray(res.txs)) for(const t of res.txs) {
         if(hashes.has(t.tx_hash)&&t.in_pool===false&&Number.isSafeInteger(t.block_height)&&t.block_height>0&&t.block_height<this.cachedHeight) confirmed.set(t.tx_hash,t.block_height);
@@ -231,19 +238,21 @@ class WasmWalletBackend {
   async pollNewBlocks() {
     const wallet=this.currentWallet;
     if(!wallet || !this.signer || wallet.sync || wallet.polling) return false;
-    wallet.polling=true;
+    const run={}; const context=this.getDaemonContext();
+    wallet.polling=run;
     try {
-      const info=await this._daemonPost('/get_height',{});
+      const info=await this._daemonPost('/get_height',{},context);
+      context.signal?.throwIfAborted();
       if(this.currentWallet!==wallet || wallet.sync || info.status!=='OK' ||
           !Number.isSafeInteger(info.height) || info.height<=this.cachedHeight) return false;
       await this._syncOutputs();
       return this.currentWallet===wallet;
-    } finally {wallet.polling=false;}
+    } finally {if(wallet.polling===run) wallet.polling=null;}
   }
 
-  async _decoys(input) {
+  async _decoys(input,context) {
     // The candidate population depends on the chain, not on the real input's position.
-    const histogram=await this.daemonRpc('get_output_histogram',{amounts:[0],unlocked:true});
+    const histogram=await this.daemonRpc('get_output_histogram',{amounts:[0],unlocked:true},context);
     const size=histogram?.histogram?.find(x=>x.amount===0)?.total_instances;
     if (!Number.isSafeInteger(size) || size<16 || size>=2**48 || !Number.isSafeInteger(input.globalIndex) || input.globalIndex<0 || input.globalIndex>=size) {
       throw new Error('Distribuição de saídas indisponível ou inválida');
@@ -258,7 +267,7 @@ class WasmWalletBackend {
         if (!seen.has(index)) { seen.add(index); batch.push({amount:0,index}); }
       }
       if (!batch.length) break;
-      const res=await this._daemonPost('/get_outs',{outputs:batch,get_txid:false});
+      const res=await this._daemonPost('/get_outs',{outputs:batch,get_txid:false},context);
       if (res.status !== 'OK' || !Array.isArray(res.outs) || res.outs.length !== batch.length) throw new Error('Resposta de saídas incompleta');
       res.outs.forEach((o,i)=>{
         if (o?.unlocked === true && HEX64.test(o.key || '') && HEX64.test(o.mask || '')) rows.push(`${batch[i].index}:${o.key}:${o.mask}`);
@@ -417,13 +426,16 @@ class WasmWalletBackend {
         if (amount<=0n || amount+fee>ATOMIC_LIMIT) throw new Error('Valor fora do limite seguro');
         const to=this.cryptoLib.decodeAddress(dest.address);
         if(wallet.transferring) throw new Error('Envio em andamento');
+        const context=this.getDaemonContext();
         wallet.transferring=true;
         try {
         await this._syncOutputs();
+        context.signal?.throwIfAborted();
         // Coinbase sending is deliberately disabled pending separate validation.
         const input=this.utxos.find(u=>!u.coinbase && this._isUnlocked(u) && u.amount>=amount+fee && u.amount<=ATOMIC_LIMIT);
         if (!input) throw new Error('Nenhuma saída RingCT gastável comporta o valor e a taxa');
-        const decoys=await this._decoys(input);
+        const decoys=await this._decoys(input,context);
+        context.signal?.throwIfAborted();
         if (this.currentWallet!==wallet) throw new Error('A carteira mudou antes da assinatura');
         const w=wallet.data;
         const signed=JSON.parse(this.signer.build_signed_tx_v127(input.txPubHex,input.outputIndex,w.privateViewKey,w.privateSpendKey,input.globalIndex,Number(input.amount),w.publicViewKey,w.publicSpendKey,to.publicViewKey,to.publicSpendKey,Number(amount),Number(fee),decoys,0,input.subaddressIndex ?? 0,to.isSubaddress));
@@ -431,7 +443,12 @@ class WasmWalletBackend {
            !HEX64.test(signed.tx_hash || '') || !/^(?:[0-9a-f]{2})+$/i.test(signed.tx_as_hex || '')) throw new Error('Falha ao assinar: ' + (signed.error || 'transação malformada'));
         if (params.do_not_relay) return {tx_hash:signed.tx_hash,tx_blob:signed.tx_as_hex,fee:Number(fee),dry_run:true};
         if (this.currentWallet!==wallet) throw new Error('A carteira mudou antes do envio');
-        const response=await this._daemonPost('/sendrawtransaction',{tx_as_hex:signed.tx_as_hex});
+        let response;
+        try { response=await this._daemonPost('/sendrawtransaction',{tx_as_hex:signed.tx_as_hex},context); }
+        catch(error) {
+          if(context.signal?.aborted) throw new Error('Envio não confirmado. Confira o histórico antes de tentar novamente.');
+          throw error;
+        }
         if (response.status !== 'OK' || response.not_relayed) throw new Error(response.reason || (response.invalid_input ? 'O nó rejeitou a entrada da transação' : 'O nó não confirmou o envio'));
         let historySaved=true;
         if(this.currentWallet===wallet) {

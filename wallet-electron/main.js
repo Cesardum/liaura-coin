@@ -127,15 +127,18 @@ ipcMain.handle('wallet:close', async () => {
 
 ipcMain.handle('wallet:status', async (_e, {cached=false}={}) => {
   const active=backend.wasmBackend?.currentWallet;
+  const context=backend.daemonContext;
   const bal=await backend.rpc('get_balance',{account_index:0,...(active ? {cached:cached===true} : {})});
   if(active && active!==backend.wasmBackend?.currentWallet) throw new Error('Carteira mudou');
+  context.signal.throwIfAborted();
   const [addr, height, transfers, nodeInfo] = await Promise.all([
     backend.rpc('get_address', { account_index: 0 }),
     backend.rpc('get_height'),
     backend.rpc('get_transfers', { in: true, out: true, pending: true, pool: true }),
-    backend.daemonRpc('get_info',{},undefined,false).catch(() => null)
+    backend.daemonRpc('get_info',{},context.endpoint,false,context.signal).catch(() => null)
   ]);
   if(active && active!==backend.wasmBackend?.currentWallet) throw new Error('Carteira mudou');
+  context.signal.throwIfAborted();
   const allTx = sortHistory([
     ...(transfers.in || []),
     ...(transfers.out || []),
@@ -211,7 +214,7 @@ ipcMain.handle('settings:language', (_e, language) => {
 
 
 ipcMain.handle('node:info', async () => {
-  return backend.daemonRpc('get_info');
+  return backend.daemonRpc('get_info',{},backend.endpoint,false);
 });
 
 ipcMain.handle('util:qr', async (_e, { text }) => {

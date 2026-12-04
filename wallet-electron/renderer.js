@@ -322,7 +322,17 @@ $('btn-save-node').addEventListener('click', async () => {
   try {
     const result = await window.liaura.setNode($('settings-node').value);
     $('settings-node').value = result.daemonAddress;
-    message('settings-node-feedback', result.reachable ? 'nodeSaved' : 'nodeSavedOffline');
+    const nodeEpoch=++dashboardEpoch;
+    message('settings-node-feedback', result.pending ? 'nodeSavedConnecting' : result.reachable ? 'nodeSaved' : 'nodeSavedOffline');
+    if(result.pending){
+      const address=result.daemonAddress;
+      const current=()=>nodeEpoch===dashboardEpoch && $('settings-node').value===address;
+      window.liaura.getNodeInfo().then(info=>{
+        if(current()) message('settings-node-feedback',info?.status==='OK'?'nodeSaved':'nodeSavedOffline');
+      }).catch(error=>{
+        if(current()) message('settings-node-feedback',failure(error)==='nonMainnet'?'nodeNetworkMismatch':'nodeSavedOffline');
+      });
+    }
     if (result.reopenedRequired) {
       $('app-screen').classList.add('hidden');
       $('auth-screen').classList.remove('hidden');
@@ -330,7 +340,7 @@ $('btn-save-node').addEventListener('click', async () => {
       await loadWalletList();
       showAuthError('reopen');
     } else {
-      await refreshDashboard();
+      void refreshDashboard();
     }
   } catch (error) {
     message('settings-node-feedback','nodeSaveFailed',()=>({detail:tr(failure(error))}));

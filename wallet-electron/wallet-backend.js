@@ -119,6 +119,9 @@ class WalletBackend {
   configureDaemon(endpoint) {
     this.endpoint = endpoint;
     this.daemonAddress = endpoint.url;
+    this.daemonController?.abort();
+    this.daemonController=new AbortController();
+    this.daemonContext={endpoint,base:endpoint.url,signal:this.daemonController.signal};
   }
 
   ensureWalletDir() {
@@ -195,7 +198,7 @@ class WalletBackend {
     if (!this.rpcBin || !fs.existsSync(this.rpcBin)) {
       if (this.enableWasm) {
         this.ensureWalletDir();
-        const engine = new WasmWalletBackend(this.walletDir, (m,p) => this.daemonRpc(m,p), () => this.daemonAddress);
+        const engine = new WasmWalletBackend(this.walletDir, (m,p,c=this.daemonContext) => this.daemonRpc(m,p,c.endpoint,true,c.signal), () => this.daemonAddress, () => this.daemonContext);
         await engine.init();
         this.wasmBackend = engine;
         return;
@@ -260,22 +263,28 @@ class WalletBackend {
 
   async setDaemon(daemonAddress, persist) {
     const next = parseDaemonEndpoint(daemonAddress);
+    if (this.wasmBackend) {
+      // Persist first. A disk failure leaves the current node and requests untouched.
+      persist(next.url);
+      this.configureDaemon(next);
+      this.wasmBackend.resetDaemonCache();
+      return {daemonAddress:next.url,pending:true,reopenedRequired:false};
+    }
     if (this.changingDaemon) throw new Error('Já existe uma alteração do nó em andamento.');
     this.changingDaemon = true;
     const previous = this.endpoint;
     let restarted = false;
     try {
       // Permit saving an offline node, but reject a verified non-mainnet node.
-      const info = await this.daemonRpc('get_info', {}, next, false).catch(() => null);
+      const info = await this.daemonRpc('get_info', {}, next, false).catch(error => {
+        if (error.code==='LIAURA_WRONG_NETWORK') throw error;
+        return null;
+      });
       if (info?.mainnet === false) throw new Error('Nó incompatível: a carteira aceita apenas nós da mainnet.');
       if (this.walletOperations) throw new Error('A carteira está ocupada. Aguarde a operação terminar e salve novamente.');
-      if (this.wasmBackend || next.url === previous.url) {
+      if (next.url === previous.url) {
         // Write first; a failed save leaves the running WASM wallet unchanged.
         persist(next.url);
-        if (next.url !== previous.url) {
-          this.configureDaemon(next);
-          this.wasmBackend.resetDaemonCache();
-        }
       } else {
         await this.stop();
         this.configureDaemon(next);
@@ -297,6 +306,7 @@ class WalletBackend {
   }
 
   async stop() {
+    this.daemonController?.abort();
     if (this.wasmBackend) {
       await this.wasmBackend.rpc('stop_wallet');
       this.wasmBackend = null;
@@ -380,22 +390,26 @@ class WalletBackend {
     return parsed.result || {};
   }
 
-  async daemonRpc(method, params = {}, endpoint = this.endpoint, retry = true) {
+  async daemonRpc(method, params = {}, endpoint = this.endpoint, retry = true, signal = endpoint===this.endpoint ? this.daemonContext?.signal : undefined) {
     const read = async () => {
+      signal?.throwIfAborted();
+      const timeout=AbortSignal.timeout(retry ? TIMEOUT : 5000);
       const res = await fetch(endpoint.url + '/json_rpc', {
         method:'POST',
         headers:{'Content-Type':'application/json'},
         body:JSON.stringify({jsonrpc:'2.0',id:'0',method,params}),
-        signal:AbortSignal.timeout(retry ? TIMEOUT : 5000),
+        signal:signal ? AbortSignal.any([signal,timeout]) : timeout,
         redirect:'error'
       });
       if (!res.ok) { await res.body?.cancel(); throw httpError(res.status); }
       const json=await res.json();
+      signal?.throwIfAborted();
       if (json.error || !json.result) throw new Error('Erro Daemon RPC');
+      if(method==='get_info' && json.result.mainnet===false) throw Object.assign(new Error('Nó incompatível: a carteira aceita apenas nós da mainnet.'),{code:'LIAURA_WRONG_NETWORK'});
       return json.result;
     };
     return retry && ['get_info','get_block','get_block_header_by_height','get_block_headers_range','get_output_histogram'].includes(method)
-      ? readRetry(read) : read();
+      ? readRetry(read,undefined,signal) : read();
   }
 }
 

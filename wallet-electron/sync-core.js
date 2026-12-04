@@ -7,10 +7,27 @@
   const transient = (e) => [502, 503, 504].includes(e?.status) ||
     ['AbortError','TimeoutError'].includes(e?.name) || e instanceof TypeError ||
     ['ECONNRESET','ETIMEDOUT','ECONNREFUSED','EAI_AGAIN','EPIPE','UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT'].includes(e?.code ?? e?.cause?.code);
-  async function readRetry(run, sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms))) {
+  function waitRetry(ms, sleep, signal) {
+    if (!signal) return sleep ? sleep(ms) : new Promise(resolve => setTimeout(resolve, ms));
+    signal.throwIfAborted();
+    return new Promise((resolve, reject) => {
+      let timer;
+      const finish=(fn,val)=>{ clearTimeout(timer); signal.removeEventListener('abort',abort); fn(val); };
+      const abort=()=>finish(reject,signal.reason);
+      signal.addEventListener('abort',abort,{once:true});
+      if(sleep) Promise.resolve().then(()=>sleep(ms)).then(v=>finish(resolve,v),e=>finish(reject,e));
+      else timer=setTimeout(()=>finish(resolve),ms);
+    });
+  }
+  async function readRetry(run, sleep, signal) {
     for (let i=0;;i++) {
+      signal?.throwIfAborted();
       try { return await run(); }
-      catch (e) { if (i === delays.length || !transient(e)) throw e; await sleep(delays[i]); }
+      catch (e) {
+        signal?.throwIfAborted();
+        if (i === delays.length || !transient(e)) throw e;
+        await waitRetry(delays[i],sleep,signal);
+      }
     }
   }
   function httpError(status) { return Object.assign(new Error('HTTP '+status), {status}); }
