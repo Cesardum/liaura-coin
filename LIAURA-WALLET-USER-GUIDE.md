@@ -13,8 +13,10 @@
 
 ## 2. Conexão ao Nó
 
-- **Nó remoto público (HTTPS):** `https://node.serviupedidos.com.br`
-- **Nó local (opcional):** `127.0.0.1:19081`
+**Aviso sobre a carteira (04/12/2026):** o RPC público antigo, `https://node.serviupedidos.com.br`, está desativado. O domínio abre a vitrine no navegador, mas ela não é um nó. A carteira pode mostrar um saldo desatualizado e não conseguir enviar até sincronizar com um nó LiAura confiável. Isso não apaga nem move LIA. Se um envio falhou ou ficou pendente, verifique seu estado após sincronizar antes de tentar novamente. Guarde a seed offline e nunca a compartilhe.
+
+- **Nó local:** use `http://127.0.0.1:19081` apenas se houver um nó LiAura sincronizado no mesmo computador e se a sua carteira aceitar essa configuração. Não use o endereço Stratum da pool na carteira.
+- Não há um RPC público substituto verificado neste aviso.
 
 ## 3. Segurança (Seed e Chaves Privadas)
 

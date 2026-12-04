@@ -4,6 +4,11 @@
 
 # LiAura Coin (LIA)
 
+> [!IMPORTANT]
+> **Aviso sobre a carteira (04/12/2026):** o RPC público antigo, `https://node.serviupedidos.com.br`, está desativado. O domínio abre a vitrine no navegador, mas ela não é um nó. A carteira pode mostrar um saldo desatualizado e não conseguir enviar até sincronizar com um nó LiAura confiável. Isso não apaga nem move LIA. Se um envio falhou ou ficou pendente, verifique seu estado após sincronizar antes de tentar novamente. Guarde a seed offline e nunca a compartilhe.
+>
+> **Wallet service notice (2026-12-04):** the old public wallet RPC at `https://node.serviupedidos.com.br` is offline. The hostname redirects browser visitors to the LiAura website, which is not a node. Balances may be stale and sending may fail until your wallet syncs with a trusted LiAura node. This does not erase or move LIA. If a send failed or is pending, verify its status after syncing before retrying. Keep your recovery phrase offline and never share it.
+
 > **LiAura Web Wallet (PWA):** Acesse agora em **[https://liaura.serviupedidos.com.br/wallet](https://liaura.serviupedidos.com.br/wallet)** — uso imediato sem instalação nativa no **Windows, Android, iOS e Linux** direto pelo navegador (instalável como PWA). Código-fonte em [`web-wallet/`](./web-wallet).
 >
 > **LiAura Wallet Desktop (Windows x64):** [Baixar v1.2.7 e consultar o SHA-256](https://github.com/Cesardum/liaura-coin/releases/tag/v1.2.7). A abertura do ZIP publicado foi verificada no Windows Server 2025; os testes de transações foram em regtest, sem LIA real.
@@ -30,12 +35,21 @@
 - **LiAura Hub:** [Official website and network overview](https://liaura.serviupedidos.com.br/)
 - **Mining pool setup:** [Current instructions on LiAura Hub](https://liaura.serviupedidos.com.br/#liaura-mining-pool)
 - **Public P2P seed:** No public seed is currently verified. The Stratum endpoint is for mining only.
-- **Stratum Mining Endpoint:** `liaura.tail8d49bc.ts.net:8443` (`RandomX rx/0`, `1.0%` fee; TLS required)
+- **Stratum Mining Endpoint:** `liaura.tail8d49bc.ts.net:8443` (`RandomX rx/0`, `1.0%` fee; TLS and SNI required)
 
 ### Mine LIA with XMRig
 
-```bash
-xmrig -o liaura.tail8d49bc.ts.net:8443 --tls -u YOUR_LIA_WALLET_ADDRESS -p x -a rx/0
+Set `"tls": true` and `"sni": true` in this XMRig pool entry. Use the hostname, not an IP address, and replace the wallet placeholder with your **public** LIA address. [Pool instructions](https://liaura.serviupedidos.com.br/#liaura-mining-pool).
+
+```json
+{
+  "url": "liaura.tail8d49bc.ts.net:8443",
+  "algo": "rx/0",
+  "user": "YOUR_LIA_WALLET_ADDRESS",
+  "pass": "x",
+  "tls": true,
+  "sni": true
+}
 ```
 
 ## Official Launch — Mainnet Live
@@ -69,7 +83,7 @@ xmrig -o liaura.tail8d49bc.ts.net:8443 --tls -u YOUR_LIA_WALLET_ADDRESS -p x -a 
 
 ## Official Mining Pool
 
-- **Stratum Endpoint:** `liaura.tail8d49bc.ts.net:8443` (TLS required)
+- **Stratum Endpoint:** `liaura.tail8d49bc.ts.net:8443` (TLS and SNI required)
 - **Algorithm:** RandomX (`rx/0`)
 - **Pool Fee:** `1%`
 - **Minimum Payout:** `1 LIA` (automatic payouts)
@@ -77,6 +91,15 @@ xmrig -o liaura.tail8d49bc.ts.net:8443 --tls -u YOUR_LIA_WALLET_ADDRESS -p x -a 
 
 ### Quick Start (`xmrig`)
 
-```bash
-xmrig -o liaura.tail8d49bc.ts.net:8443 --tls -u YOUR_LIAURA_WALLET -p worker1 -a rx/0 --donate-level=0
+Set `"tls": true` and `"sni": true` in this XMRig pool entry. Use the hostname, not an IP address, and replace the wallet placeholder with your **public** LIA address. [Pool instructions](https://liaura.serviupedidos.com.br/#liaura-mining-pool).
+
+```json
+{
+  "url": "liaura.tail8d49bc.ts.net:8443",
+  "algo": "rx/0",
+  "user": "YOUR_LIA_WALLET_ADDRESS",
+  "pass": "x",
+  "tls": true,
+  "sni": true
+}
 ```
