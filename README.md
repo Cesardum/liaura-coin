@@ -31,6 +31,8 @@
 
 ## Public Infrastructure & Mining
 
+- **Public block explorer / Explorador público:** [Browse LiAura mainnet blocks / Consulte os blocos da rede LiAura](https://liaura.serviupedidos.com.br/explorer/). Read-only; not a wallet RPC, P2P seed, or mining statistics endpoint. See [exchange integration information](EXCHANGE-LISTING.md).
+
 - **Official Discord:** [https://discord.gg/RPW86v5G7Z](https://discord.gg/RPW86v5G7Z)
 - **LiAura Hub:** [Official website and network overview](https://liaura.serviupedidos.com.br/)
 - **Mining pool setup:** [Current instructions on LiAura Hub](https://liaura.serviupedidos.com.br/#liaura-mining-pool)
