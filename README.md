@@ -19,7 +19,7 @@
 >
 > **Código-fonte / Source:** [`web-wallet/`](./web-wallet).
 >
-> **LiAura Wallet Desktop (Windows x64):** [Baixar v1.2.7 e consultar o SHA-256](https://github.com/Cesardum/liaura-coin/releases/tag/v1.2.7). A abertura do ZIP publicado foi verificada no Windows Server 2025; os testes de transações foram em regtest, sem LIA real.
+> **LiAura Wallet Desktop (Windows x64):** [Baixar v1.2.8 e consultar o SHA-256](https://github.com/Cesardum/liaura-coin/releases/tag/v1.2.8). O endereço padrão já é `https://liaura.tail8d49bc.ts.net:10000`; a versão migra apenas o endereço padrão antigo, preservando nós personalizados e cofres. A versão empacotada foi testada em Electron/Linux; o executável Windows ainda não foi executado nativamente nesta versão.
 
 **LiAura Coin (LIA)** is an independent Layer-1 privacy cryptocurrency based on CryptoNote / Monero (`v0.18.5.4`), using **Proof of Work (RandomX)**, **CLSAG**, **Bulletproofs+**, and **View Tags**, with a transparent fixed-cap monetary policy.
 
