@@ -4,8 +4,8 @@
 
 ## Public resources
 
-- [LiAura Hub](https://liaura.serviupedidos.com.br/)
-- [Public mainnet block explorer](https://liaura.serviupedidos.com.br/explorer/)
+- [LiAura Hub](https://liauracoin.com.br/)
+- [Public mainnet block explorer](https://liauracoin.com.br/explorer/)
 - [Whitepaper](WHITEPAPER.md) · [Tokenomics](TOKENOMICS.md) · [Technical overview](TECHNICAL-OVERVIEW.md)
 
 The explorer is read-only. The legacy `node.serviupedidos.com.br` hostname is not an active node endpoint.

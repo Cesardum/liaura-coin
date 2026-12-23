@@ -17,7 +17,7 @@
 
 ## 2. Conexão ao Nó
 
-Para consultar blocos no navegador, use o [explorador público da LiAura](https://liaura.serviupedidos.com.br/explorer/). Não use o endereço do explorador como RPC nas configurações da carteira.
+Para consultar blocos no navegador, use o [explorador público da LiAura](https://liauracoin.com.br/explorer/). Não use o endereço do explorador como RPC nas configurações da carteira.
 
 **Aviso sobre a carteira (04/12/2026):** o RPC público antigo, `https://node.serviupedidos.com.br`, está desativado. O domínio abre a vitrine no navegador, mas ela não é um nó. A carteira pode mostrar um saldo desatualizado e não conseguir enviar até sincronizar com um nó LiAura confiável. Isso não apaga nem move LIA. Se um envio falhou ou ficou pendente, verifique seu estado após sincronizar antes de tentar novamente. Guarde a seed offline e nunca a compartilhe.
 

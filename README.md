@@ -35,21 +35,22 @@
 | **Tail Emission** | None (`0`) |
 | **Genesis Premine** | None (`GENESIS_TX="013c01ff000000"`, `GENESIS_NONCE=10000`) |
 | **Mainnet Ports** | P2P `19080` / RPC `19081` / Prefix `0x114` |
-| **Public wallet RPC** | Read-only: `https://liaura.tail8d49bc.ts.net:10000` (sync only). The old host redirects browser visitors to the Hub. |
+| **Public wallet gateway** | `https://liaura.tail8d49bc.ts.net:10000` — restricted wallet sync and signed-transaction relay for the official Web Wallet v47. Not a general-purpose RPC, P2P seed, or Stratum endpoint. |
 
 ## Public Infrastructure & Mining
 
-- **Public block explorer / Explorador público:** [Browse LiAura mainnet blocks / Consulte os blocos da rede LiAura](https://liaura.serviupedidos.com.br/explorer/). Read-only; not a wallet RPC, P2P seed, or mining statistics endpoint. See [exchange integration information](EXCHANGE-LISTING.md).
+- **Public block explorer / Explorador público:** [Browse LiAura mainnet blocks / Consulte os blocos da rede LiAura](https://liauracoin.com.br/explorer/). Read-only; not a wallet RPC, P2P seed, or mining statistics endpoint. See [exchange integration information](EXCHANGE-LISTING.md).
 
 - **Official Discord:** [https://discord.gg/RPW86v5G7Z](https://discord.gg/RPW86v5G7Z)
-- **LiAura Hub:** [Official website and network overview](https://liaura.serviupedidos.com.br/)
-- **Mining pool setup:** [Current instructions on LiAura Hub](https://liaura.serviupedidos.com.br/#liaura-mining-pool)
+- **LiAura Hub:** [Official website and network overview](https://liauracoin.com.br/)
+- **Mining pool setup:** [Current instructions on LiAura Hub](https://liauracoin.com.br/mineracao/)
+- **Public pool status:** [Current network/pool statistics](https://node.liauracoin.com.br/pool/api/stats) (HTTPS read-only status API, not a Stratum, P2P seed, or wallet RPC address).
 - **Public P2P seed:** No public seed is currently verified. The Stratum endpoint is for mining only.
 - **Stratum Mining Endpoint:** `liaura.tail8d49bc.ts.net:8443` (`RandomX rx/0`, `1.0%` fee; TLS and SNI required)
 
 ### Mine LIA with XMRig
 
-Set `"tls": true` and `"sni": true` in this XMRig pool entry. Use the hostname, not an IP address, and replace the wallet placeholder with your **public** LIA address. [Pool instructions](https://liaura.serviupedidos.com.br/#liaura-mining-pool).
+Set `"tls": true` and `"sni": true` in this XMRig pool entry. Use the hostname, not an IP address, and replace the wallet placeholder with your **public** LIA address. [Pool instructions](https://liauracoin.com.br/mineracao/).
 
 ```json
 {
@@ -101,7 +102,7 @@ Set `"tls": true` and `"sni": true` in this XMRig pool entry. Use the hostname, 
 
 ### Quick Start (`xmrig`)
 
-Set `"tls": true` and `"sni": true` in this XMRig pool entry. Use the hostname, not an IP address, and replace the wallet placeholder with your **public** LIA address. [Pool instructions](https://liaura.serviupedidos.com.br/#liaura-mining-pool).
+Set `"tls": true` and `"sni": true` in this XMRig pool entry. Use the hostname, not an IP address, and replace the wallet placeholder with your **public** LIA address. [Pool instructions](https://liauracoin.com.br/mineracao/).
 
 ```json
 {
