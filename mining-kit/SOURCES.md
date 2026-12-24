@@ -1,0 +1,11 @@
+# Verification record
+- LiAura README: https://github.com/Cesardum/liaura-coin/blob/HEAD/README.md ; fetched blob SHA 228d6cb2c44464ba0cbe70b088683621eb0f30bc. Explicit endpoint, rx/0, TLS and SNI, public-address placeholder and pass x, pool fee and minimum payout.
+- https://node.liauracoin.com.br/pool/api/stats : public HTTPS GET succeeded in authorized Ubuntu. Returned maintenance=false and config coin=LiAura Coin, symbol=LIA, algorithm=RandomX (rx/0), stratumHost=liaura.tail8d49bc.ts.net, stratumPort=8443, tls=true, fee=1. Minimum payout/SNI not present in JSON (README confirms them). No XMRig Stratum protocol negotiation or mining performed. A standalone TLS 1.3 handshake with SNI and system certificate verification to the published host:port succeeded on 2026-12-24 (no protocol messages sent).
+- Official XMRig pool configuration: https://xmrig.com/docs/miner/config/pool
+- CPU/RandomX options: https://xmrig.com/docs/miner/config/cpu
+- Misc options: https://xmrig.com/docs/miner/config/misc
+- API: https://xmrig.com/docs/miner/config/api
+- GPU disabled: https://xmrig.com/docs/miner/config/opencl and https://xmrig.com/docs/miner/config/cuda
+- CLI options, configuration and dry-run: https://xmrig.com/docs/miner/command-line-options
+- Official download: https://github.com/xmrig/xmrig/releases (v6.27.0 was marked latest when checked; select your own platform).
+- Validation scope: JSON syntax, exact values, OFF defaults, placeholder checks and ZIP integrity only. XMRig not downloaded, installed or run; no XMRig protocol negotiation, accepted shares, payout or profit proved.

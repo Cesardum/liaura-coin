@@ -94,6 +94,8 @@ Set `"tls": true` and `"sni": true` in this XMRig pool entry. Use the hostname, 
 
 ## Official Mining Pool
 
+**Novo / New:** [Kit inicial XMRig para Windows e Ubuntu / XMRig starter kit for Windows and Ubuntu](mining-kit/) — guide in Portuguese and English, configuration disabled by default, no bundled executables.
+
 - **Stratum Endpoint:** `liaura.tail8d49bc.ts.net:8443` (TLS and SNI required)
 - **Algorithm:** RandomX (`rx/0`)
 - **Pool Fee:** `1%`

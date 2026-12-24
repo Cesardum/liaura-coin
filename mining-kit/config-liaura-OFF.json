@@ -1,0 +1,24 @@
+{
+  "autosave": false,
+  "background": false,
+  "watch": false,
+  "pause-on-battery": true,
+  "dmi": false,
+  "donate-level": 1,
+  "http": { "enabled": false, "host": "127.0.0.1", "restricted": true },
+  "randomx": { "mode": "auto", "init": 1, "1gb-pages": false, "rdmsr": false, "wrmsr": false },
+  "cpu": { "enabled": false, "huge-pages": false, "priority": 1, "yield": true, "rx": [-1] },
+  "opencl": { "enabled": false },
+  "cuda": { "enabled": false },
+  "pools": [
+    {
+      "url": "liaura.tail8d49bc.ts.net:8443",
+      "algo": "rx/0",
+      "user": "YOUR_LIA_WALLET_ADDRESS",
+      "pass": "x",
+      "tls": true,
+      "sni": true,
+      "enabled": false
+    }
+  ]
+}

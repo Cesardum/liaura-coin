@@ -1,0 +1,1 @@
+PASS: JSON syntax, exact endpoint, sole placeholder, opt-in; CPU/GPU/API OFF; no hidden/autosave/watch; both guides. Static config validation; standalone TLS 1.3/SNI verified 2026-12-24. No Stratum protocol test. No binary, no execution, no wallet address, no mining, no deployment.
